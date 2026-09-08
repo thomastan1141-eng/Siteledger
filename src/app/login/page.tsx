@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { AUTH_BYPASS } from "@/lib/demo";
 import { consumeLogoutReason } from "@/lib/session";
+import { isPublicSignupEnabled } from "@/lib/registration";
 import { AuthShell } from "@/components/auth-shell";
 import {
   SiteButton,
@@ -192,20 +193,22 @@ function LoginForm() {
           >
             Forgot password?
           </Link>
-          <span style={{ color: "var(--site-text-secondary)" }}>
-            New to SiteLedger?{" "}
-            <Link
-              href="/signup"
-              style={{
-                color: "var(--site-text)",
-                fontWeight: 650,
-                textDecoration: "underline",
-                textUnderlineOffset: 3,
-              }}
-            >
-              Create an account
-            </Link>
-          </span>
+          {isPublicSignupEnabled() ? (
+            <span style={{ color: "var(--site-text-secondary)" }}>
+              New to SiteLedger?{" "}
+              <Link
+                href="/signup"
+                style={{
+                  color: "var(--site-text)",
+                  fontWeight: 650,
+                  textDecoration: "underline",
+                  textUnderlineOffset: 3,
+                }}
+              >
+                Create an account
+              </Link>
+            </span>
+          ) : null}
         </div>
       </form>
     </AuthShell>

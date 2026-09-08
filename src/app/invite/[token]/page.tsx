@@ -3,9 +3,11 @@
 import { useParams } from "next/navigation";
 import { AuthShell } from "@/components/auth-shell";
 import { SiteButton } from "@/components/progress/primitives";
+import { isPublicSignupEnabled } from "@/lib/registration";
 
 export default function AcceptInvitePage() {
   const { token } = useParams<{ token: string }>();
+  const signupEnabled = isPublicSignupEnabled();
 
   return (
     <AuthShell
@@ -16,9 +18,11 @@ export default function AcceptInvitePage() {
         <SiteButton href="/login" variant="accent">
           Sign in
         </SiteButton>
-        <SiteButton href="/signup" variant="ghost">
-          Create an account
-        </SiteButton>
+        {signupEnabled ? (
+          <SiteButton href="/signup" variant="ghost">
+            Create an account
+          </SiteButton>
+        ) : null}
         {token ? (
           <p style={{ fontSize: 12, color: "var(--site-text-light)", margin: 0 }}>
             This old link cannot grant access.

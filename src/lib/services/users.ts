@@ -46,12 +46,18 @@ export async function getUserProfile(uid: string): Promise<AppUser | null> {
   const accountSnap = await getDoc(doc(getFirebaseDb(), accountUserPath(uid)));
   if (accountSnap.exists()) {
     const data = accountSnap.data() as Omit<AppUser, "uid">;
+    const isAdminCreated = data.accountSource === "admin_created";
+    const resolvedWorkspaceId =
+      data.defaultWorkspaceId || data.companyId || "";
     return {
       uid,
       ...data,
-      companyId: data.companyId || data.defaultWorkspaceId || COMPANY_ID,
-      defaultWorkspaceId:
-        data.defaultWorkspaceId || data.companyId || COMPANY_ID,
+      companyId: isAdminCreated
+        ? resolvedWorkspaceId
+        : resolvedWorkspaceId || COMPANY_ID,
+      defaultWorkspaceId: isAdminCreated
+        ? resolvedWorkspaceId || undefined
+        : resolvedWorkspaceId || COMPANY_ID,
       sharedWorkspaceIds: Array.isArray(data.sharedWorkspaceIds)
         ? data.sharedWorkspaceIds.map(String)
         : [],

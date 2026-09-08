@@ -17,6 +17,14 @@ service cloud.firestore {
       return get(accountPath()).data;
     }
 
+    function accountIsActive() {
+      return !hasAccount()
+        || (
+          account().get('active', true) == true
+          && account().get('deleted', false) != true
+        );
+    }
+
     function memberPath(workspaceId) {
       return /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(request.auth.uid);
     }
@@ -52,7 +60,8 @@ service cloud.firestore {
 
     function isAccountTenantAdmin(companyId) {
       return hasAccount()
-        && account().active == true
+        && account().get('active', true) == true
+        && account().get('deleted', false) != true
         && account().role == 'admin'
         && (
           account().defaultWorkspaceId == companyId
@@ -77,9 +86,17 @@ service cloud.firestore {
     }
 
     function canAccessTenant(companyId) {
-      return isTenantAdmin(companyId)
-        || isCompanyStaffSide(companyId)
-        || isWorkspaceMember(companyId);
+      return accountIsActive()
+        && (
+          isTenantAdmin(companyId)
+          || isCompanyStaffSide(companyId)
+          || isWorkspaceMember(companyId)
+        );
+    }
+
+    function isManagedProvisionedAccount() {
+      return hasAccount()
+        && account().get('accountSource', '') == 'admin_created';
     }
 
     function projectDoc(companyId, projectId) {
@@ -111,11 +128,13 @@ service cloud.firestore {
 
     function isProjectCreatorOf(companyId, projectId) {
       return signedIn()
+        && accountIsActive()
         && projectDoc(companyId, projectId).get('createdBy', '') == request.auth.uid;
     }
 
     function isAssignedColleague(companyId, projectId) {
       return signedIn()
+        && accountIsActive()
         && request.auth.uid in projectStaffIds(companyId, projectId)
         && hasActiveProjectMember(companyId, projectId)
         && projectMember(companyId, projectId).get('memberType', 'COLLEAGUE')
@@ -125,6 +144,7 @@ service cloud.firestore {
     // Client is a project member type — not a global/company user role.
     function isAssignedClient(companyId, projectId) {
       return signedIn()
+        && accountIsActive()
         && request.auth.uid in projectClientUserIds(companyId, projectId)
         && hasActiveProjectMember(companyId, projectId)
         && projectMember(companyId, projectId).get('memberType', 'CLIENT')
@@ -220,15 +240,19 @@ service cloud.firestore {
       allow update: if signedIn() && request.auth.uid == userId
         && !request.resource.data.diff(resource.data).affectedKeys()
             .hasAny([
-              'role', 'active', 'defaultWorkspaceId', 'companyId',
-              'onboardingComplete', 'plan', 'subscriptionStatus'
+              'role', 'active', 'deleted', 'deletionStatus', 'accountSource',
+              'defaultWorkspaceId', 'companyId', 'onboardingComplete', 'plan',
+              'subscriptionStatus', 'mustChangePassword'
             ]);
       allow delete: if false;
     }
 
     match /workspaces/{workspaceId} {
-      allow read: if isWorkspaceMember(workspaceId)
-        || isAccountTenantAdmin(workspaceId);
+      allow read: if accountIsActive()
+        && (
+          isWorkspaceMember(workspaceId)
+          || isAccountTenantAdmin(workspaceId)
+        );
       allow create: if false;
       allow update: if isTenantAdmin(workspaceId)
         && !request.resource.data.diff(resource.data).affectedKeys()
@@ -247,13 +271,16 @@ service cloud.firestore {
     }
 
     match /companies/{companyId} {
-      allow read: if isWorkspaceMember(companyId)
-        || hasCompanyUser(companyId)
-        || isAccountTenantAdmin(companyId);
+      allow read: if accountIsActive()
+        && (
+          isWorkspaceMember(companyId)
+          || hasCompanyUser(companyId)
+          || isAccountTenantAdmin(companyId)
+        );
       allow write: if isTenantAdmin(companyId);
 
       match /meta/{docId} {
-        allow read: if signedIn();
+        allow read: if accountIsActive() && signedIn();
         allow create: if signedIn()
           && docId == 'setup'
           && !exists(/databases/$(database)/documents/companies/$(companyId)/meta/setup)
@@ -275,7 +302,10 @@ service cloud.firestore {
         allow update: if isCompanyAdmin(companyId)
           || (signedIn() && request.auth.uid == userId
               && !request.resource.data.diff(resource.data).affectedKeys()
-                  .hasAny(['role', 'active', 'companyId', 'projectIds']));
+                  .hasAny([
+                    'role', 'active', 'deleted', 'accountSource', 'companyId',
+                    'projectIds', 'mustChangePassword'
+                  ]));
         allow delete: if isCompanyAdmin(companyId);
       }
 
@@ -305,6 +335,7 @@ service cloud.firestore {
 
         function isProjectCreator() {
           return signedIn()
+            && accountIsActive()
             && 'createdBy' in resource.data
             && resource.data.createdBy == request.auth.uid;
         }
@@ -319,7 +350,8 @@ service cloud.firestore {
         // list: array index only — Firestore list rules cannot reliably call
         // get() on member docs; Share/Unshare keep arrays atomic with member
         // status. Subcollections/Storage still dual-gated.
-        allow get: if (
+        allow get: if accountIsActive()
+          && (
             projectNotTrashed()
             && (
               isProjectCreator()
@@ -336,7 +368,8 @@ service cloud.firestore {
           || (isProjectCreator()
               && resource.data.status in ['trashed', 'purging']);
 
-        allow list: if (
+        allow list: if accountIsActive()
+          && (
             projectNotTrashed()
             && (
               isProjectCreator()
@@ -351,7 +384,9 @@ service cloud.firestore {
         // ACTIVE workspace membership only validates "this is your own
         // namespace" — it grants no authority over other USERS' Projects.
         allow create: if signedIn()
+          && accountIsActive()
           && request.auth.token.email_verified == true
+          && !isManagedProvisionedAccount()
           && isWorkspaceMember(companyId)
           && request.resource.data.workspaceId == companyId
           && request.resource.data.companyId == companyId

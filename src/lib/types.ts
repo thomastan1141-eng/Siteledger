@@ -1,5 +1,7 @@
 export type UserRole = "admin" | "staff" | "client";
 
+export type AccountProvisioningStatus = "pending" | "complete" | "failed";
+
 export type WorkspacePlan = "FREE" | "TRIAL" | "STARTER" | "PRO";
 
 export type SubscriptionStatus =
@@ -117,6 +119,10 @@ export interface AppUser {
   uid: string;
   email: string;
   displayName: string;
+  /** Optional honorific stored separately from legal/preferred name. */
+  title?: string | null;
+  /** Preferred name without title — new managed accounts require this. */
+  name?: string | null;
   role: UserRole;
   /** Legacy tenant path key — equals workspaceId for studio accounts. */
   companyId: string;
@@ -130,6 +136,12 @@ export interface AppUser {
   projectIds: string[];
   /** Workspaces where this user has shared project access (discovery index). */
   sharedWorkspaceIds?: string[];
+  /** How the account was provisioned — controls workspace auto-migration. */
+  accountSource?: "self_signup" | "admin_created" | "legacy";
+  /** Admin-created accounts: pending until profile write + Auth enable succeed. */
+  provisioningStatus?: AccountProvisioningStatus;
+  provisioningCompletedAt?: string;
+  provisioningErrorAt?: string;
   createdAt: string;
   updatedAt?: string;
   active: boolean;

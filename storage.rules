@@ -5,6 +5,18 @@ service firebase.storage {
       return request.auth != null;
     }
 
+    function accountPath() {
+      return /databases/(default)/documents/users/$(request.auth.uid);
+    }
+
+    function accountIsActive() {
+      return !firestore.exists(accountPath())
+        || (
+          firestore.get(accountPath()).data.get('active', true) == true
+          && firestore.get(accountPath()).data.get('deleted', false) != true
+        );
+    }
+
     // Cross-service reads into Firestore — mirrors firestore.rules access
     // logic exactly: creator OR ACTIVE membership only. Company admin and
     // workspace owner grant no Project authority here.
@@ -26,6 +38,7 @@ service firebase.storage {
 
     function isProjectCreator(companyId, projectId) {
       return signedIn()
+        && accountIsActive()
         && projectExists(companyId, projectId)
         && projectData(companyId, projectId).get('createdBy', '') == request.auth.uid;
     }
@@ -40,6 +53,7 @@ service firebase.storage {
 
     function isActiveMember(companyId, projectId) {
       return signedIn()
+        && accountIsActive()
         && memberExists(companyId, projectId)
         && memberData(companyId, projectId).get('status', '') == 'ACTIVE';
     }

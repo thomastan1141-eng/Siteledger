@@ -75,12 +75,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         getWorkspaceMember(id, currentProfile.uid),
       ]);
 
-      // Soft migrate any verified USER who has an account but no workspace
-      // yet. Every account gets a personal workspace — this never depends
-      // on users/{uid}.role.
+      // Soft migrate verified self-signup users who have no workspace yet.
+      // Admin-provisioned clients skip this — they receive project access only.
       if (
         (!ws || !member) &&
-        getFirebaseAuth().currentUser?.emailVerified
+        getFirebaseAuth().currentUser?.emailVerified &&
+        currentProfile.accountSource !== "admin_created"
       ) {
         try {
           await completeOnboarding({

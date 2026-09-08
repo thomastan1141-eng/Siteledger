@@ -31,6 +31,33 @@ env:
       - BUILD
       - RUNTIME
 
+  # Registration — public self-service signup off (existing Email/Password login unchanged).
+  - variable: SIGNUP_ENABLED
+    value: "false"
+    availability:
+      - RUNTIME
+  - variable: NEXT_PUBLIC_SIGNUP_ENABLED
+    value: "false"
+    availability:
+      - BUILD
+      - RUNTIME
+
+  # Account Management module — admin provisioning on for designated creator email.
+  - variable: ACCOUNT_CREATION_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+  - variable: NEXT_PUBLIC_ACCOUNT_CREATION_ENABLED
+    value: "true"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_ACCOUNT_CREATOR_EMAIL
+    value: thomas@starryhomestead.com
+    availability:
+      - BUILD
+      - RUNTIME
+
   # Bunny Stream — library id is public config; keys are secrets
   - variable: BUNNY_STREAM_LIBRARY_ID
     value: "720303"

@@ -221,7 +221,6 @@ export default function ProjectAccessPage() {
   const colleagues = filteredMembers.filter(
     (m) => m.memberType === "COLLEAGUE" || m.memberType === "COMPANY_MEMBER",
   );
-
   return (
     <div>
       <SitePageHeader

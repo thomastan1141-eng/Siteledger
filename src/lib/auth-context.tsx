@@ -29,6 +29,8 @@ import {
   clearSessionMarkers,
   setSessionMode,
 } from "./session";
+import { isPublicSignupEnabled } from "./registration";
+import { isAdminProvisionedClient } from "./account-creation";
 import {
   completeOnboardingClient,
   getUserProfile,
@@ -163,9 +165,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => unsub();
   }, []);
 
-  const emailVerified = AUTH_BYPASS ? true : Boolean(user?.emailVerified);
+  const adminProvisioned = isAdminProvisionedClient(profile);
+  const emailVerified =
+    AUTH_BYPASS || Boolean(user?.emailVerified) || adminProvisioned;
   // users/{uid}.role is legacy data only — it must never gate verification,
-  // onboarding, or routing. Every account is a normal USER.
+  // onboarding, or routing. Admin-provisioned clients skip verification UI.
   const needsEmailVerification = Boolean(user && !emailVerified);
   const needsOnboarding = Boolean(
     user &&
@@ -229,6 +233,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       async signup(input) {
         if (AUTH_BYPASS) {
           throw new Error("Signup is disabled in preview mode.");
+        }
+        if (!isPublicSignupEnabled()) {
+          throw new Error(
+            "Public signup is currently disabled. Contact your administrator for access.",
+          );
         }
         if (!isFirebaseConfigured) {
           throw new Error("Firebase is not configured. Add .env.local first.");
@@ -433,6 +442,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       needsEmailVerification,
       needsOnboarding,
       needsPasswordChange,
+      adminProvisioned,
     ],
   );
 

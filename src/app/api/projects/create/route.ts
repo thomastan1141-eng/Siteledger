@@ -7,6 +7,7 @@ import {
 } from "@/lib/server/idempotency";
 import { writeAuditEvent } from "@/lib/server/audit";
 import { getAdminDb } from "@/lib/firebase-admin";
+import { assertManagedAccountMayCreateProject } from "@/lib/server/managed-accounts";
 import { OWNER_PERMISSIONS } from "@/lib/permissions";
 import { sanitizeForFirestore } from "@/lib/sanitize";
 
@@ -24,6 +25,7 @@ export async function POST(request: Request) {
     if (!user.emailVerified) {
       return NextResponse.json({ error: "Email not verified." }, { status: 403 });
     }
+    await assertManagedAccountMayCreateProject(user.uid);
     const body = (await request.json()) as Record<string, unknown>;
     const workspaceId = optionalString(body.workspaceId);
     const clientRequestId = optionalString(body.clientRequestId);

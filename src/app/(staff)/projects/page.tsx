@@ -11,6 +11,7 @@ import {
 } from "@/components/progress/primitives";
 import { ForecastPill, ProjectStatusPill } from "@/components/progress/status";
 import { useAuth } from "@/lib/auth-context";
+import { managedAccountMayCreateProjects } from "@/lib/account-management";
 import { fetchMyProjects, type MyProject } from "@/lib/services/projects";
 import { countSharedUsers } from "@/lib/services/invites";
 import {
@@ -60,7 +61,7 @@ export default function ProjectsPage() {
         title="Projects"
         description="Every renovation site as a living progress journal."
         action={
-          profile?.uid ? (
+          profile?.uid && managedAccountMayCreateProjects(profile) ? (
             <SiteButton href="/projects/new" variant="accent">
               New project
             </SiteButton>

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { verifyAuthenticatedRequest, authErrorResponse } from "@/lib/server/auth";
+import { assertManagedAccountMayManageUsers } from "@/lib/server/managed-accounts";
 import {
   ProjectAccessError,
   shareProjectAccess,
@@ -22,6 +23,7 @@ export async function POST(request: Request) {
     if (!user.emailVerified) {
       return NextResponse.json({ error: "Email not verified." }, { status: 403 });
     }
+    await assertManagedAccountMayManageUsers(user.uid);
     const body = (await request.json()) as Record<string, unknown>;
     const workspaceId = String(body.workspaceId || "").trim();
     const projectId = String(body.projectId || "").trim();

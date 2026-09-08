@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
-import { getAdminAuth } from "@/lib/firebase-admin";
+import {
+  authErrorResponse,
+  verifyAuthenticatedRequest,
+} from "@/lib/server/auth";
 
 /**
  * One-way Personal → Company organization migration.
@@ -16,15 +19,7 @@ import { getAdminAuth } from "@/lib/firebase-admin";
  */
 export async function POST(request: Request) {
   try {
-    const authHeader = request.headers.get("authorization") || "";
-    const token = authHeader.startsWith("Bearer ")
-      ? authHeader.slice(7)
-      : "";
-    if (!token) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    await getAdminAuth().verifyIdToken(token);
+    await verifyAuthenticatedRequest(request);
     const body = (await request.json().catch(() => ({}))) as {
       direction?: string;
       sourceOrganizationId?: string;
@@ -48,7 +43,14 @@ export async function POST(request: Request) {
       },
       { status: 501 },
     );
-  } catch {
+  } catch (err) {
+    const auth = authErrorResponse(err);
+    if (auth.status === 401 || auth.status === 403) {
+      return NextResponse.json(
+        { error: auth.message, code: auth.code },
+        { status: auth.status },
+      );
+    }
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 }

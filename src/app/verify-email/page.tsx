@@ -7,6 +7,7 @@ import { AuthShell } from "@/components/auth-shell";
 import { SiteButton, SiteSpinner } from "@/components/progress/primitives";
 import { useAuth } from "@/lib/auth-context";
 import { AUTH_BYPASS } from "@/lib/demo";
+import { isPublicSignupEnabled } from "@/lib/registration";
 
 export default function VerifyEmailPage() {
   const {
@@ -263,9 +264,15 @@ export default function VerifyEmailPage() {
         </SiteButton>
         <p style={{ fontSize: 13, color: "var(--site-text-secondary)" }}>
           Wrong email?{" "}
-          <Link href="/signup" style={{ color: "inherit", fontWeight: 600 }}>
-            Return to signup
-          </Link>
+          {isPublicSignupEnabled() ? (
+            <Link href="/signup" style={{ color: "inherit", fontWeight: 600 }}>
+              Return to signup
+            </Link>
+          ) : (
+            <Link href="/login" style={{ color: "inherit", fontWeight: 600 }}>
+              Return to sign in
+            </Link>
+          )}
         </p>
       </div>
     </AuthShell>
