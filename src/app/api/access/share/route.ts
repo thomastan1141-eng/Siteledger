@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { verifyAuthenticatedRequest, authErrorResponse } from "@/lib/server/auth";
+import { assertManagedAccountMayManageUsers } from "@/lib/server/managed-accounts";
 import {
   ProjectAccessError,
   shareProjectAccess,
@@ -22,6 +23,7 @@ export async function POST(request: Request) {
     if (!user.emailVerified) {
       return NextResponse.json({ error: "Email not verified." }, { status: 403 });
     }
+    await assertManagedAccountMayManageUsers(user.uid);
     const body = (await request.json()) as Record<string, unknown>;
     const workspaceId = String(body.workspaceId || "").trim();
     const projectId = String(body.projectId || "").trim();
@@ -33,6 +35,20 @@ export async function POST(request: Request) {
     const colleaguePreset = body.colleaguePreset
       ? (String(body.colleaguePreset) as ColleaguePreset)
       : null;
+    const temporaryPassword = body.temporaryPassword
+      ? String(body.temporaryPassword)
+      : null;
+
+    if (inviteType === "COLLEAGUE" && temporaryPassword) {
+      return NextResponse.json(
+        {
+          error:
+            "Temporary passwords apply to new client accounts only. Colleagues must use an existing account.",
+          code: "temporary_password_colleague",
+        },
+        { status: 400 },
+      );
+    }
 
     if (
       inviteType === "COLLEAGUE" &&
@@ -59,6 +75,8 @@ export async function POST(request: Request) {
         inviteType === "COLLEAGUE" ? colleaguePreset || "VIEW_ONLY" : null,
       // CUSTOM permission overrides are never accepted for new shares.
       permissions: null,
+      temporaryPassword:
+        inviteType === "CLIENT" ? temporaryPassword : null,
     });
 
     return NextResponse.json(result);

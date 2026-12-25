@@ -1,8 +1,13 @@
 import { NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
-import { getAdminAuth, getAdminDb } from "@/lib/firebase-admin";
+import { getAdminDb } from "@/lib/firebase-admin";
 import { COMPANY_ID } from "@/lib/constants";
 import { sanitizeForFirestore } from "@/lib/sanitize";
+import {
+  authErrorResponse,
+  verifyOnboardingRequest,
+} from "@/lib/server/auth";
+import { isPublicSignupEnabled } from "@/lib/server/registration";
 
 export const runtime = "nodejs";
 
@@ -25,16 +30,8 @@ type Body = {
  */
 export async function POST(request: Request) {
   try {
-    const authHeader = request.headers.get("authorization") || "";
-    const token = authHeader.startsWith("Bearer ")
-      ? authHeader.slice(7)
-      : "";
-    if (!token) {
-      return NextResponse.json({ error: "Missing auth token" }, { status: 401 });
-    }
-
-    const decoded = await getAdminAuth().verifyIdToken(token);
-    if (!decoded.email_verified) {
+    const user = await verifyOnboardingRequest(request);
+    if (!user.emailVerified) {
       return NextResponse.json(
         { error: "Email not verified" },
         { status: 403 },
@@ -43,18 +40,17 @@ export async function POST(request: Request) {
 
     const body = (await request.json().catch(() => ({}))) as Body;
     const db = getAdminDb();
-    const uid = decoded.uid;
-    const email = decoded.email || "";
+    const uid = user.uid;
+    const email = user.email || "";
+    const userRef = db.doc(`users/${uid}`);
+    const existingUser = await userRef.get();
     const displayName =
       (body.displayName || "").trim() ||
-      decoded.name ||
+      String(existingUser.data()?.displayName || "").trim() ||
       email.split("@")[0] ||
       "Owner";
     const studioName =
       (body.studioName || "").trim() || `${displayName}'s Studio`;
-
-    const userRef = db.doc(`users/${uid}`);
-    const existingUser = await userRef.get();
 
     if (existingUser.exists && existingUser.data()?.onboardingComplete) {
       const workspaceId = String(
@@ -74,6 +70,17 @@ export async function POST(request: Request) {
     const setupSnap = await db.doc(`companies/${COMPANY_ID}/meta/setup`).get();
     const isLegacyAdmin =
       setupSnap.exists && setupSnap.data()?.adminUid === uid;
+
+    if (!isPublicSignupEnabled() && !isLegacyAdmin) {
+      return NextResponse.json(
+        {
+          error:
+            "Workspace provisioning is disabled. Ask your administrator for access.",
+          code: "signup_disabled",
+        },
+        { status: 403 },
+      );
+    }
 
     if (isLegacyAdmin) {
       workspaceId = COMPANY_ID;
@@ -195,6 +202,13 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ok: true, workspaceId, alreadyComplete: false });
   } catch (err) {
+    const auth = authErrorResponse(err);
+    if (auth.status === 401 || auth.status === 403) {
+      return NextResponse.json(
+        { error: auth.message, code: auth.code },
+        { status: auth.status },
+      );
+    }
     console.error("[onboarding]", err);
     return NextResponse.json(
       {

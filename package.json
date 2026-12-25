@@ -9,7 +9,7 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test:unit": "vitest run tests/access",
-    "test:rules": "firebase emulators:exec --only firestore,storage \"vitest run tests/rules\"",
+    "test:rules": "firebase emulators:exec --only firestore,storage \"vitest run --config vitest.rules.config.ts\"",
     "backfill:project-status": "tsx scripts/backfill-project-status.ts",
     "backfill:media-lifecycle": "tsx scripts/backfill-media-lifecycle.ts",
     "backfill:thumbnails": "tsx scripts/backfill-thumbnails.ts",

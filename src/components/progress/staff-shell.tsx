@@ -11,9 +11,11 @@ import {
   Trash2,
   UserRound,
   Users,
+  UserCog,
 } from "lucide-react";
 import { PLATFORM_KICKER, PLATFORM_NAME } from "@/lib/constants";
 import { useAuth } from "@/lib/auth-context";
+import { canAccessAccountManagement } from "@/lib/account-management";
 import { AUTH_BYPASS } from "@/lib/demo";
 import { PageWidthProvider, usePageWidthMode } from "@/lib/page-width";
 import { SiteButton } from "./primitives";
@@ -40,8 +42,15 @@ export function ProgressStaffShell({ children }: { children: React.ReactNode }) 
 
 function StaffShellChrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { profile, logout } = useAuth();
+  const { profile, logout, user, emailVerified } = useAuth();
   const widthMode = usePageWidthMode();
+  const showManagement = canAccessAccountManagement(
+    user?.email ?? null,
+    emailVerified,
+  );
+  const nav = showManagement
+    ? [...NAV, { href: "/management", label: "Management", icon: UserCog }]
+    : NAV;
 
   const isActive = (href: string) =>
     pathname === href || pathname.startsWith(`${href}/`);
@@ -78,7 +87,7 @@ function StaffShellChrome({ children }: { children: React.ReactNode }) {
             </div>
           </div>
           <nav className="site-nav" aria-label="Staff navigation">
-            {NAV.map((item) => (
+            {nav.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}

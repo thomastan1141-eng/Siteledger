@@ -28,6 +28,7 @@ import type {
   InviteType,
 } from "@/lib/types";
 import { getProjectDisplayTitle } from "@/lib/utils";
+import { generateTemporaryPassword } from "@/lib/session";
 
 // New shares are limited to the three current presets — CUSTOM stays
 // readable for historical records only, never selectable here.
@@ -40,6 +41,7 @@ type FormState = {
   projectId: string;
   colleaguePreset: ColleaguePreset;
   permissions: ColleaguePermissions;
+  temporaryPassword: string;
 };
 
 function emptyForm(projectId = ""): FormState {
@@ -50,6 +52,7 @@ function emptyForm(projectId = ""): FormState {
     projectId,
     colleaguePreset: "VIEW_ONLY",
     permissions: permissionsForPreset("VIEW_ONLY"),
+    temporaryPassword: "",
   };
 }
 
@@ -138,7 +141,15 @@ export default function ProjectAccessPage() {
       return;
     }
     if (!form.inviteeEmail.trim()) {
-      setError("Enter the registered email address.");
+      setError(
+        form.inviteType === "CLIENT"
+          ? "Enter the client email address."
+          : "Enter the colleague's registered email address.",
+      );
+      return;
+    }
+    if (form.inviteType === "CLIENT" && form.temporaryPassword.trim().length < 6) {
+      setError("Enter a temporary password of at least 6 characters for the client.");
       return;
     }
     setBusy(true);
@@ -151,12 +162,16 @@ export default function ProjectAccessPage() {
         displayName: form.inviteeDisplayName,
         colleaguePreset:
           form.inviteType === "COLLEAGUE" ? form.colleaguePreset : undefined,
+        temporaryPassword:
+          form.inviteType === "CLIENT" ? form.temporaryPassword.trim() : undefined,
       });
       const projectTitle = getProjectDisplayTitle(project) || "Project";
       setSuccess(
         result.alreadyShared
           ? `${result.email} already has access to ${projectTitle}.`
-          : `Shared ${projectTitle} with ${result.email}. Access is active immediately.`,
+          : form.inviteType === "CLIENT"
+            ? `Created client access for ${result.email} on ${projectTitle}. Share the temporary password securely; they must set a new password on first login.`
+            : `Shared ${projectTitle} with ${result.email}. Access is active immediately.`,
       );
       resetForm(true);
       await reload();
@@ -221,13 +236,12 @@ export default function ProjectAccessPage() {
   const colleagues = filteredMembers.filter(
     (m) => m.memberType === "COLLEAGUE" || m.memberType === "COMPANY_MEMBER",
   );
-
   return (
     <div>
       <SitePageHeader
         kicker="ACCESS CONTROL"
         title="Project Access"
-        description="Share a project with an existing, email-verified SiteLedger account. Access is granted immediately."
+        description="Share a project with a colleague’s existing account, or create a client login with a temporary password they must change on first sign-in."
       />
 
       {!projects.length ? (
@@ -288,7 +302,9 @@ export default function ProjectAccessPage() {
               onChange={(e) => set("inviteeDisplayName", e.target.value)}
             />
           </SiteField>
-          <SiteField label="Registered email">
+          <SiteField
+            label={form.inviteType === "CLIENT" ? "Client email" : "Registered email"}
+          >
             <SiteInput
               type="email"
               name="inviteeEmail"
@@ -298,6 +314,33 @@ export default function ProjectAccessPage() {
               required
             />
           </SiteField>
+
+          {form.inviteType === "CLIENT" ? (
+            <SiteField label="Temporary password">
+              <div style={{ display: "flex", gap: 8 }}>
+                <SiteInput
+                  type="text"
+                  name="temporaryPassword"
+                  autoComplete="new-password"
+                  value={form.temporaryPassword}
+                  onChange={(e) => set("temporaryPassword", e.target.value)}
+                  required
+                  minLength={6}
+                  style={{ flex: 1 }}
+                  placeholder="At least 6 characters"
+                />
+                <SiteButton
+                  type="button"
+                  variant="ghost"
+                  onClick={() =>
+                    set("temporaryPassword", generateTemporaryPassword())
+                  }
+                >
+                  Generate
+                </SiteButton>
+              </div>
+            </SiteField>
+          ) : null}
 
           <div style={{ gridColumn: "1 / -1" }}>
             <SiteField label="Assign to project *">
@@ -374,6 +417,7 @@ export default function ProjectAccessPage() {
         members={clients}
         busyId={rowBusyId}
         onRevoke={onRevokeMember}
+        showPasswordStatus
       />
       <MemberList
         title="Colleagues"
@@ -434,12 +478,14 @@ function MemberList({
   members,
   busyId,
   onRevoke,
+  showPasswordStatus = false,
 }: {
   title: string;
   emptyLabel: string;
   members: WorkspaceMemberSummary[];
   busyId: string | null;
   onRevoke: (member: WorkspaceMemberSummary) => Promise<void>;
+  showPasswordStatus?: boolean;
 }) {
   return (
     <section className="site-section">
@@ -469,6 +515,15 @@ function MemberList({
                 {member.permissionPreset ? ` · ${member.permissionPreset}` : ""}
                 <br />
                 Access status: {member.status === "ACTIVE" ? "Active" : member.status}
+                {showPasswordStatus ? (
+                  <>
+                    <br />
+                    Temporary password:{" "}
+                    {member.mustChangePassword
+                      ? "Pending first login change"
+                      : "Updated by client"}
+                  </>
+                ) : null}
               </div>
             </div>
             <SiteButton

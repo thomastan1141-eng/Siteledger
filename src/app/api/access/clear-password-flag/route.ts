@@ -1,25 +1,22 @@
 import { NextResponse } from "next/server";
-import { getAdminAuth, getAdminDb } from "@/lib/firebase-admin";
+import { getAdminDb } from "@/lib/firebase-admin";
 import { COMPANY_ID } from "@/lib/constants";
+import {
+  authErrorResponse,
+  verifyAuthenticatedRequest,
+} from "@/lib/server/auth";
 
 export const runtime = "nodejs";
 
 /** After client-side updatePassword, clear mustChangePassword via Admin. */
 export async function POST(request: Request) {
   try {
-    const authHeader = request.headers.get("authorization") || "";
-    const token = authHeader.startsWith("Bearer ")
-      ? authHeader.slice(7)
-      : "";
-    if (!token) {
-      return NextResponse.json({ error: "Missing auth token" }, { status: 401 });
-    }
-    const decoded = await getAdminAuth().verifyIdToken(token);
+    const user = await verifyAuthenticatedRequest(request);
     const body = (await request.json().catch(() => ({}))) as {
       workspaceId?: string;
     };
     const db = getAdminDb();
-    const account = await db.doc(`users/${decoded.uid}`).get();
+    const account = await db.doc(`users/${user.uid}`).get();
 
     const candidates = Array.from(
       new Set(
@@ -37,8 +34,16 @@ export async function POST(request: Request) {
     const now = new Date().toISOString();
     let cleared = false;
 
+    if (account.exists && account.data()?.mustChangePassword === true) {
+      await db.doc(`users/${user.uid}`).set(
+        { mustChangePassword: false, updatedAt: now },
+        { merge: true },
+      );
+      cleared = true;
+    }
+
     for (const workspaceId of candidates) {
-      const userRef = db.doc(`companies/${workspaceId}/users/${decoded.uid}`);
+      const userRef = db.doc(`companies/${workspaceId}/users/${user.uid}`);
       const userSnap = await userRef.get();
       if (!userSnap.exists) continue;
       await userRef.set(
@@ -52,7 +57,7 @@ export async function POST(request: Request) {
         projectIds.map((projectId) =>
           db
             .doc(
-              `companies/${workspaceId}/projects/${projectId}/members/${decoded.uid}`,
+              `companies/${workspaceId}/projects/${projectId}/members/${user.uid}`,
             )
             .set(
               { mustChangePassword: false, updatedAt: now },
@@ -72,6 +77,13 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ok: true, cleared: true });
   } catch (err) {
+    const auth = authErrorResponse(err);
+    if (auth.status === 401 || auth.status === 403) {
+      return NextResponse.json(
+        { error: auth.message, code: auth.code },
+        { status: auth.status },
+      );
+    }
     console.error("[clear-password-flag]", err);
     return NextResponse.json(
       { error: "We could not update your password status." },

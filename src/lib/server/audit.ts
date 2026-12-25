@@ -21,7 +21,8 @@ export type AuditAction =
   | "PROJECT_PURGE_STARTED"
   | "PROJECT_PURGE_COMPLETED"
   | "PROJECT_PURGE_FAILED"
-  | "BUNNY_STATUS_SYNCED";
+  | "BUNNY_STATUS_SYNCED"
+  | "MANAGED_ACCOUNT_DELETED";
 
 export async function writeAuditEvent(input: {
   workspaceId: string;
