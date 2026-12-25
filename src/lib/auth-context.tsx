@@ -30,7 +30,10 @@ import {
   setSessionMode,
 } from "./session";
 import { isPublicSignupEnabled } from "./registration";
-import { isAdminProvisionedClient } from "./account-creation";
+import {
+  isAccessProvisionedClient,
+  isAdminProvisionedClient,
+} from "./account-creation";
 import {
   completeOnboardingClient,
   getUserProfile,
@@ -165,7 +168,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => unsub();
   }, []);
 
-  const adminProvisioned = isAdminProvisionedClient(profile);
+  const adminProvisioned =
+    isAdminProvisionedClient(profile) || isAccessProvisionedClient(profile);
   const emailVerified =
     AUTH_BYPASS || Boolean(user?.emailVerified) || adminProvisioned;
   // users/{uid}.role is legacy data only — it must never gate verification,

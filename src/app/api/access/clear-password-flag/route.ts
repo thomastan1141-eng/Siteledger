@@ -34,6 +34,14 @@ export async function POST(request: Request) {
     const now = new Date().toISOString();
     let cleared = false;
 
+    if (account.exists && account.data()?.mustChangePassword === true) {
+      await db.doc(`users/${user.uid}`).set(
+        { mustChangePassword: false, updatedAt: now },
+        { merge: true },
+      );
+      cleared = true;
+    }
+
     for (const workspaceId of candidates) {
       const userRef = db.doc(`companies/${workspaceId}/users/${user.uid}`);
       const userSnap = await userRef.get();

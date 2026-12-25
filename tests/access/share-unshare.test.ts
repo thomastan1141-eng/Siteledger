@@ -89,6 +89,23 @@ vi.mock("@/lib/firebase-admin", () => ({
       }
       return user;
     },
+    createUser: async (input: {
+      email: string;
+      password: string;
+      displayName?: string;
+      emailVerified?: boolean;
+    }) => {
+      const email = input.email.toLowerCase();
+      const uid = `uid-${email.replace(/[^a-z0-9]/g, "-")}`;
+      const record = {
+        uid,
+        email,
+        displayName: input.displayName || uid,
+        emailVerified: Boolean(input.emailVerified),
+      };
+      authUsers.set(email, record);
+      return record;
+    },
   }),
 }));
 
@@ -226,6 +243,38 @@ describe("shareProjectAccess", () => {
     expect(account?.defaultWorkspaceId).toBe("some-other-ws");
     expect(account?.sharedWorkspaceIds).toContain(WORKSPACE);
     expect(account?.projectIds).toContain(PROJECT);
+  });
+
+  it("creates a new client with temporary password and mustChangePassword flags", async () => {
+    const result = await shareProjectAccess({
+      actorUid: CREATOR,
+      workspaceId: WORKSPACE,
+      projectId: PROJECT,
+      email: "homeowner@example.com",
+      inviteType: "CLIENT",
+      displayName: "Alex Client",
+      temporaryPassword: "temp-pass-1",
+    });
+
+    expect(result.provisionedWithTemporaryPassword).toBe(true);
+    const uid = result.uid;
+    const member = store.get(
+      `companies/${WORKSPACE}/projects/${PROJECT}/members/${uid}`,
+    );
+    expect(member?.status).toBe("ACTIVE");
+    expect(member?.memberType).toBe("CLIENT");
+    expect(member?.mustChangePassword).toBe(true);
+
+    const account = store.get(`users/${uid}`);
+    expect(account?.mustChangePassword).toBe(true);
+    expect(account?.accountSource).toBe("access_provisioned");
+    expect(account?.emailVerified).toBe(true);
+
+    const companyUser = store.get(`companies/${WORKSPACE}/users/${uid}`);
+    expect(companyUser?.mustChangePassword).toBe(true);
+
+    const project = store.get(`companies/${WORKSPACE}/projects/${PROJECT}`);
+    expect(project?.clientUserIds).toContain(uid);
   });
 
   it("is idempotent when the member is already ACTIVE", async () => {

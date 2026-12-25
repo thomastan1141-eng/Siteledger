@@ -137,7 +137,7 @@ export interface AppUser {
   /** Workspaces where this user has shared project access (discovery index). */
   sharedWorkspaceIds?: string[];
   /** How the account was provisioned — controls workspace auto-migration. */
-  accountSource?: "self_signup" | "admin_created" | "legacy";
+  accountSource?: "self_signup" | "admin_created" | "access_provisioned" | "legacy";
   /** Admin-created accounts: pending until profile write + Auth enable succeed. */
   provisioningStatus?: AccountProvisioningStatus;
   provisioningCompletedAt?: string;

@@ -61,6 +61,7 @@ export async function GET(request: Request) {
           status: String(data.status || "ACTIVE"),
           invitedAt: (data.invitedAt as string) || null,
           acceptedAt: (data.acceptedAt as string) || null,
+          mustChangePassword: Boolean(data.mustChangePassword),
         };
       })
       .filter((m) => m.status !== "REMOVED" && Boolean(m.projectId))

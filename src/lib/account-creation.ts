@@ -17,3 +17,13 @@ export function isAdminProvisionedClient(
     profile?.emailVerified === true
   );
 }
+
+/** Clients created from Project Access with a temporary password. */
+export function isAccessProvisionedClient(
+  profile: { accountSource?: string; emailVerified?: boolean } | null | undefined,
+): boolean {
+  return (
+    profile?.accountSource === "access_provisioned" &&
+    profile?.emailVerified === true
+  );
+}

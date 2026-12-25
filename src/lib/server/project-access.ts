@@ -32,6 +32,82 @@ export class ProjectAccessError extends Error {
   }
 }
 
+function validateTemporaryPassword(raw: string) {
+  const password = String(raw || "").trim();
+  if (password.length < 6) {
+    throw new ProjectAccessError(
+      "Temporary password must be at least 6 characters.",
+      400,
+      "weak_password",
+    );
+  }
+  return password;
+}
+
+type ShareTarget = {
+  uid: string;
+  email: string;
+  displayName: string | null;
+  emailVerified: boolean;
+  provisionedWithTemporaryPassword: boolean;
+};
+
+async function resolveShareTarget(input: {
+  email: string;
+  inviteType: InviteType;
+  displayName?: string | null;
+  temporaryPassword?: string | null;
+}): Promise<ShareTarget> {
+  const normalized = normalizeEmail(input.email);
+  if (input.inviteType === "CLIENT") {
+    const temporaryPassword = validateTemporaryPassword(
+      input.temporaryPassword || "",
+    );
+    try {
+      const existing = await getAdminAuth().getUserByEmail(normalized);
+      if (existing) {
+        throw new ProjectAccessError(
+          "This email already has a SiteLedger account. Use another email or share with the client's existing login.",
+          409,
+          "email_exists",
+        );
+      }
+    } catch (err) {
+      if (err instanceof ProjectAccessError) throw err;
+      const code =
+        typeof err === "object" && err && "code" in err
+          ? String((err as { code?: string }).code || "")
+          : "";
+      if (code !== "auth/user-not-found") throw err;
+    }
+
+    const label =
+      input.displayName?.trim() ||
+      normalized.split("@")[0] ||
+      normalized;
+    const created = await getAdminAuth().createUser({
+      email: normalized,
+      password: temporaryPassword,
+      displayName: label,
+      emailVerified: true,
+    });
+    return {
+      uid: created.uid,
+      email: normalized,
+      displayName: label,
+      emailVerified: true,
+      provisionedWithTemporaryPassword: true,
+    };
+  }
+
+  const existing = await lookupShareableAuthUser(input.email);
+  return {
+    ...existing,
+    displayName: existing.displayName,
+    provisionedWithTemporaryPassword: false,
+  };
+}
+
 export async function lookupShareableAuthUser(email: string) {
   const normalized = normalizeEmail(email);
   if (!normalized || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
@@ -103,6 +179,7 @@ export async function shareProjectAccess(input: {
   displayName?: string | null;
   colleaguePreset?: ColleaguePreset | null;
   permissions?: Partial<ColleaguePermissions> | null;
+  temporaryPassword?: string | null;
 }) {
   const workspaceId = input.workspaceId.trim();
   const projectId = input.projectId.trim();
@@ -119,7 +196,12 @@ export async function shareProjectAccess(input: {
     projectId,
   );
   const project = projectSnap.data() || {};
-  const target = await lookupShareableAuthUser(input.email);
+  const target = await resolveShareTarget({
+    email: input.email,
+    inviteType: input.inviteType,
+    displayName: input.displayName,
+    temporaryPassword: input.temporaryPassword,
+  });
 
   if (target.uid === input.actorUid) {
     throw new ProjectAccessError(
@@ -216,6 +298,9 @@ export async function shareProjectAccess(input: {
       updatedAt: now,
       sharedAt: now,
       sharedBy: input.actorUid,
+      ...(target.provisionedWithTemporaryPassword
+        ? { mustChangePassword: true, source: "access_temporary_password" }
+        : {}),
     }),
     { merge: true },
   );
@@ -248,6 +333,9 @@ export async function shareProjectAccess(input: {
     onboardingComplete: true,
     updatedAt: now,
     ...(companyUserSnap.exists ? {} : { createdAt: now }),
+    ...(target.provisionedWithTemporaryPassword
+      ? { mustChangePassword: true }
+      : {}),
   };
   if (existingCompanyRole === "admin") {
     companyUserPatch.role = "admin";
@@ -276,6 +364,12 @@ export async function shareProjectAccess(input: {
     // Never overwrite defaultWorkspaceId / companyId / role on existing accounts.
     accountPatch.onboardingComplete = true;
   }
+  if (target.provisionedWithTemporaryPassword) {
+    accountPatch.accountSource = "access_provisioned";
+    accountPatch.emailVerified = true;
+    accountPatch.mustChangePassword = true;
+    accountPatch.active = true;
+  }
   batch.set(accountRef, sanitizeForFirestore(accountPatch), { merge: true });
 
   await batch.commit();
@@ -289,7 +383,9 @@ export async function shareProjectAccess(input: {
     newValue: {
       inviteType: input.inviteType,
       email: normalizeEmail(target.email),
-      source: "direct_share",
+      source: target.provisionedWithTemporaryPassword
+        ? "access_temporary_password"
+        : "direct_share",
     },
   });
 
@@ -301,6 +397,7 @@ export async function shareProjectAccess(input: {
     inviteType: input.inviteType,
     projectId,
     workspaceId,
+    provisionedWithTemporaryPassword: target.provisionedWithTemporaryPassword,
   };
 }
 

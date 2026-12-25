@@ -10,6 +10,8 @@ export type ShareProjectInput = {
   displayName?: string;
   colleaguePreset?: ColleaguePreset;
   permissions?: Partial<ColleaguePermissions>;
+  /** Required when sharing a new client account from Project Access. */
+  temporaryPassword?: string;
 };
 
 export type ShareProjectResult = {
@@ -33,6 +35,7 @@ export type WorkspaceMemberSummary = {
   status: string;
   invitedAt: string | null;
   acceptedAt: string | null;
+  mustChangePassword: boolean;
 };
 
 export type PendingInvitationSummary = {
@@ -94,6 +97,10 @@ export async function shareProjectAccess(
     colleaguePreset:
       input.inviteType === "COLLEAGUE"
         ? input.colleaguePreset || "VIEW_ONLY"
+        : null,
+    temporaryPassword:
+      input.inviteType === "CLIENT"
+        ? input.temporaryPassword?.trim() || null
         : null,
     permissions:
       input.inviteType === "COLLEAGUE" && input.colleaguePreset === "CUSTOM"
