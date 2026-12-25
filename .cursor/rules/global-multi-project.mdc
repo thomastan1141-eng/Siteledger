@@ -1,0 +1,53 @@
+---
+description: All SiteLedger features must be global for every current and future Project — never hardcode project/workspace IDs or Burnfoot-specific logic.
+alwaysApply: true
+---
+
+# Global multi-project rule (STRICT)
+
+Every normal feature must work for **all current and future Projects**.
+
+## Required pattern
+
+```text
+current projectId + resolved workspaceId
+  → load / save / query that Project's own data only
+```
+
+Resolve workspace from the **Project** (or permission/resolve APIs). Never guess from the caller's `defaultWorkspaceId` for shared project data.
+
+## Do NOT
+
+- Hardcode project names, `projectId`, or `workspaceId`
+- Build logic around Burnfoot or any test project
+- Make a feature depend on one project's existing data shape
+- Add project-specific branches unless the user explicitly requests them
+- Combine unrelated cleanup/refactor into a feature task
+- Remove legacy compatibility unless explicitly asked
+- Change working CORS / Rules / permissions / Bunny / upload architecture unless the task requires it
+- Deploy unless explicitly requested
+
+## Applies to
+
+Media, Journal/Journey, Schedule/Timeline, Purchases, Access, Overview/3D, thumbnails, delete, visibility, Bunny video, pagination, and any future Project module.
+
+A **brand-new Project** must get the same feature with **no** extra code, manual setup, migration, or copied configuration. Existing projects are **test data only**.
+
+## Maintenance scripts
+
+Scripts (e.g. thumbnail backfill) must **never** hardcode a project. Require CLI params: `workspaceId` and `projectId`.
+
+## Before finishing any feature
+
+1. No project-specific IDs/names were introduced  
+2. Project A data cannot appear in Project B (queries, cache, UI state)  
+3. A brand-new Project uses the same implementation automatically  
+
+```typescript
+// ❌ BAD
+const PROJECT_ID = "LHpvPMEBtdmUHL3TIFqT";
+listMedia(burnfootId);
+
+// ✅ GOOD
+listMedia(project.id, { workspaceId: project.workspaceId });
+```
