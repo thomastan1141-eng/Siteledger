@@ -1,0 +1,18 @@
+@import "tailwindcss";
+@import "../styles/progress.css";
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+}
+
+body {
+  background: var(--site-bg);
+  color: var(--site-text);
+  font-family: var(--font-site);
+}
+
+a {
+  color: inherit;
+}

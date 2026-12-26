@@ -1,0 +1,49 @@
+{
+  "name": "projecttrack",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run tests/access",
+    "test:rules": "firebase emulators:exec --only firestore,storage \"vitest run --config vitest.rules.config.ts\"",
+    "backfill:project-status": "tsx scripts/backfill-project-status.ts",
+    "backfill:media-lifecycle": "tsx scripts/backfill-media-lifecycle.ts",
+    "backfill:thumbnails": "tsx scripts/backfill-thumbnails.ts",
+    "report:access-migration": "tsx scripts/report-access-migration.ts"
+  },
+  "dependencies": {
+    "clsx": "^2.1.1",
+    "date-fns": "^4.4.0",
+    "firebase": "^12.17.0",
+    "firebase-admin": "^13.10.0",
+    "lucide-react": "^1.28.0",
+    "next": "16.2.12",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "server-only": "^0.0.1",
+    "sharp": "^0.35.3",
+    "tailwind-merge": "^3.6.0",
+    "tus-js-client": "^4.3.1",
+    "zustand": "^5.0.14"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.1",
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/sharp": "^0.31.1",
+    "@types/tus-js-client": "^1.8.0",
+    "eslint": "^9",
+    "eslint-config-next": "16.2.12",
+    "firebase-tools": "^15.25.1",
+    "tailwindcss": "^4",
+    "tsx": "^4.23.5",
+    "typescript": "^5",
+    "vitest": "^4.1.10"
+  }
+}

@@ -1,0 +1,21 @@
+category,total_applicable,total_inspected,total_uninspected,notes
+src_files,162,162,0,Full tree in 21_SOURCE_CODE; every file enumerated in SOURCE_MANIFEST_SHA256.csv; deep line-by-line review on security-critical paths (rules auth access media admin)
+api_route_handlers,35,35,0,Each route.ts path verified present; handler auth pattern sampled on all admin/access/bunny/cron routes
+pages,30,30,0,All page.tsx listed; client vs staff routes mapped in 03_MODULES
+layouts,3,3,0,
+components,27,27,0,
+hooks,1,1,0,use-media-page.ts
+server_lib_modules,20,20,0,All files under src/lib/server read or grep-verified
+client_services,12,12,0,src/lib/services/*.ts
+test_files,33,33,0,28 unit + 5 rules; executed TST-002 TST-003
+firestore_rule_paths,18,18,0,Top-level match blocks in firestore.rules
+storage_rule_sections,1,1,0,storage.rules reviewed via rules tests
+business_decisions,14,14,0,See 17_BUSINESS_DECISIONS/DECISIONS.md
+permission_decisions,12,12,0,See 06_PERMISSIONS/PERMISSIONS.md
+external_integrations,4,4,0,Firebase Auth/Firestore/Storage App Hosting; Bunny CDN
+lifecycle_workflows,8,8,0,See 18_LIFECYCLE/LIFECYCLES.md
+modules,14,14,0,See 03_MODULES/MODULES.md
+exported_server_async_functions,24,24,0,grep export async function src/lib/server
+findings,12,12,0,DEFECT_REGISTER.csv
+production_runtime,6,0,6,App Hosting rollout Auth console live rules cron schedule — NOT_VERIFIED see UNVERIFIED_ITEMS.md
+scripts_maintenance,5,3,2,backfill scripts read; verify-user-email and admin-credentials.cjs not executed

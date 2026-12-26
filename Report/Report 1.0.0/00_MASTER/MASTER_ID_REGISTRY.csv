@@ -1,0 +1,114 @@
+id,type,name,primary_evidence,status
+MOD-001,Module,Staff dashboard / Today,src/app/(staff)/dashboard/page.tsx,active
+MOD-002,Module,Projects lifecycle,src/lib/services/projects.ts,active
+MOD-003,Module,Media gallery + upload,src/lib/services/media.ts,active
+MOD-004,Module,Journal / Updates,src/lib/services/updates.ts,active
+MOD-005,Module,Schedule + Daily plans,src/lib/services/schedule.ts,active
+MOD-006,Module,Authentication + session,src/lib/auth-context.tsx,active
+MOD-007,Module,Client portal,src/app/(client)/client/page.tsx,active
+MOD-008,Module,Purchases,src/lib/services/purchases.ts,active
+MOD-009,Module,Overview / 3D,src/components/progress/overview-3d.tsx,active
+MOD-010,Module,Firebase client SDK,src/lib/firebase.ts,active
+MOD-011,Module,Firestore data access,src/lib/services/*.ts,active
+MOD-012,Module,Project Access share/unshare,src/lib/server/project-access.ts,active
+MOD-013,Module,Bunny video,src/lib/bunny/server.ts,active
+MOD-014,Module,Account Management (/management),src/app/(staff)/management/page.tsx,active
+MOD-015,Module,Trash purge cron,src/app/api/cron/purge-trashed/route.ts,active
+FUN-001,Function,shareProjectAccess,src/lib/server/project-access.ts,active
+FUN-002,Function,revokeProjectAccess,src/lib/server/project-access.ts,active
+FUN-003,Function,listProjectsForUser,src/lib/server/project-directory.ts,active
+FUN-004,Function,verifyAuthenticatedRequest,src/lib/server/auth.ts,active
+FUN-005,Function,verifyOnboardingRequest,src/lib/server/auth.ts,active
+FUN-006,Function,verifyAccountCreatorRequest,src/lib/server/account-creator-auth.ts,active
+FUN-007,Function,createManagedAccount,src/lib/server/create-managed-account.ts,active
+FUN-008,Function,deleteManagedAccount,src/lib/server/delete-managed-account.ts,active
+FUN-009,Function,assertProjectPermission,src/lib/server/project-permissions.ts,active
+FUN-010,Function,deleteProjectMediaItem,src/lib/server/delete-media.ts,active
+FUN-011,Function,shareProjectAccess (company user mirror),src/lib/server/project-access.ts,active
+FUN-012,Function,grantProjectAccessToUid,src/lib/server/grant-project-access.ts,active
+FUN-013,Function,writeAuditEvent,src/lib/server/audit.ts,active
+API-001,API,/api/access/clear-password-flag,src/app/api/access/clear-password-flag/route.ts,active
+API-002,API,/api/access/create,src/app/api/access/create/route.ts,active
+API-003,API,/api/access/revoke,src/app/api/access/revoke/route.ts,active
+API-004,API,/api/access/share,src/app/api/access/share/route.ts,active
+API-005,API,/api/access/unshare,src/app/api/access/unshare/route.ts,active
+API-006,API,/api/admin/users/allocatable-projects,src/app/api/admin/users/allocatable-projects/route.ts,active
+API-007,API,/api/admin/users/create,src/app/api/admin/users/create/route.ts,active
+API-008,API,/api/admin/users/list,src/app/api/admin/users/list/route.ts,active
+API-009,API,/api/admin/users/[uid]/delete,src/app/api/admin/users/[uid]/delete/route.ts,active
+API-010,API,/api/admin/users/[uid]/role,src/app/api/admin/users/[uid]/role/route.ts,active
+API-011,API,/api/admin/users/[uid]/status,src/app/api/admin/users/[uid]/status/route.ts,active
+API-012,API,/api/bunny/videos/create-upload,src/app/api/bunny/videos/create-upload/route.ts,active
+API-013,API,/api/bunny/webhook,src/app/api/bunny/webhook/route.ts,active
+API-014,API,/api/cron/purge-trashed,src/app/api/cron/purge-trashed/route.ts,active
+API-015,API,/api/invitations/accept,src/app/api/invitations/accept/route.ts,active
+API-016,API,/api/invitations/create,src/app/api/invitations/create/route.ts,active
+API-017,API,/api/invitations/list,src/app/api/invitations/list/route.ts,active
+API-018,API,/api/invitations/revoke,src/app/api/invitations/revoke/route.ts,active
+API-019,API,/api/media/[mediaId],src/app/api/media/[mediaId]/route.ts,active
+API-020,API,/api/onboarding,src/app/api/onboarding/route.ts,active
+API-021,API,/api/organization/migrate,src/app/api/organization/migrate/route.ts,active
+API-022,API,/api/projects/create,src/app/api/projects/create/route.ts,active
+API-023,API,/api/projects/list,src/app/api/projects/list/route.ts,active
+API-024,API,/api/projects/resolve,src/app/api/projects/resolve/route.ts,active
+DEC-001,Decision,Project access = creator OR ACTIVE member only,firestore.rules project get/list,active
+DEC-002,Decision,Company admin does not grant project access,firestore.rules comments L348-352,active
+DEC-003,Decision,workspaceId resolved per Project not caller default,.cursor/rules/global-multi-project.mdc,active
+DEC-004,Decision,CLIENT uses VIEWER + visibility flags,src/lib/permissions.ts,active
+DEC-005,Decision,Colleague presets map to granular permissions,src/lib/permissions.ts,active
+DEC-006,Decision,Inactive/deleted accounts blocked server-side,src/lib/server/auth.ts,active
+DEC-007,Decision,Access-provisioned clients must change password,src/lib/server/project-access.ts + auth-context,active
+DEC-008,Decision,Media deleted via API + Storage paths,src/lib/server/delete-media.ts,active
+DEC-009,Decision,Bunny for video Firebase Storage for images,src/lib/bunny/media-store.ts,active
+DEC-010,Decision,Management APIs require account creator allowlist,src/lib/server/account-creator-auth.ts,active
+DEC-011,Decision,Trashed projects purge via cron API,src/app/api/cron/purge-trashed/route.ts,active
+DEC-012,Decision,No Cloud Functions — Next API + Admin SDK,firebase.json,active
+DEC-013,Decision,Legacy schedule clientVisible default true,firestore.rules schedule read,active
+DEC-014,Decision,Purchase private costs subcollection,firestore.rules purchases/private,active
+PER-001,Permission,accountIsActive() gate,firestore.rules,active
+PER-002,Permission,canManageProject,firestore.rules,active
+PER-003,Permission,meta/setup bootstrap,firestore.rules meta,active
+PER-004,Permission,colleagueAllows granular keys,firestore.rules,active
+PER-005,Permission,canPublishToClient schedule/updates,firestore.rules,active
+PER-006,Permission,Storage path mirrors Firestore media,storage.rules,active
+PER-007,Permission,isAssignedClient read filters,firestore.rules,active
+PER-008,Permission,dailyPlans read clientVisible,firestore.rules,active
+PER-009,Permission,isCompanyAdmin company users write,firestore.rules,active
+PER-010,Permission,assertProjectPermission server mirror,src/lib/server/project-permissions.ts,active
+PER-011,Permission,Management allowlist client gate,src/lib/account-management.ts,active
+PER-012,Permission,Bunny playback signed URLs,src/app/api/bunny/videos/[mediaId]/playback/route.ts,active
+DB-001,Database,users/{userId},firestore.rules,active
+DB-002,Database,workspaces/{workspaceId},firestore.rules,active
+DB-003,Database,companies/{companyId}/projects/{projectId},firestore.rules,active
+DB-004,Database,companies/.../members/{uid},firestore.rules,active
+DB-005,Database,companies/.../media/{mediaId},firestore.rules,active
+DB-006,Database,companies/.../schedule/{itemId},firestore.rules,active
+DB-007,Database,companies/.../dailyPlans/{planId},firestore.rules,active
+DB-008,Database,companies/.../updates/{updateId},firestore.rules,active
+DB-009,Database,companies/.../purchases/{purchaseId},firestore.rules,active
+DB-010,Database,companies/.../invitations/{invitationId},firestore.rules,active
+DB-011,Database,companies/{companyId}/meta/setup,firestore.rules,active
+DB-012,Database,companies/{companyId}/users/{userId},firestore.rules,active
+FB-001,Firebase,Firestore rules + indexes,firestore.rules firestore.indexes.json,LOCAL_CONFIGURATION
+FB-002,Firebase,Storage rules,storage.rules,LOCAL_CONFIGURATION
+FB-003,Firebase,App Hosting,firebase.json apphosting.yaml,LOCAL_CONFIGURATION
+FB-004,Firebase,Client SDK init,src/lib/firebase.ts,SOURCE_CODE_IMPLEMENTATION
+WIR-001,Wiring,Access UI → POST /api/access/share,access/page.tsx + route.ts,active
+WIR-002,Wiring,Media UI → Firestore + Bunny APIs,media/page.tsx,active
+WIR-003,Wiring,Auth gate → auth-context + middleware,auth-gate.tsx middleware.ts,active
+WIR-004,Wiring,Project list → /api/projects/list,projects/page.tsx,active
+LIF-001,Lifecycle,Admin onboarding,src/app/api/onboarding/route.ts,active
+LIF-002,Lifecycle,Client first login set-password,set-password/page.tsx,active
+LIF-003,Lifecycle,Invite accept,invite/[token]/page.tsx,active
+LIF-004,Lifecycle,Share/unshare member,project-access.ts,active
+LIF-005,Lifecycle,Managed account create/delete,create-managed-account.ts delete-managed-account.ts,active
+LIF-006,Lifecycle,Project trash/restore/purge,projects/trash API routes,active
+LIF-007,Lifecycle,Media upload processing,bunny routes + sync-processing,active
+LIF-008,Lifecycle,Email verification,verify-email/page.tsx,active
+TST-001,Test,typecheck,19_TEST_RESULTS/typecheck.log,PASS
+TST-002,Test,test:unit,19_TEST_RESULTS/test-unit.log,PASS
+TST-003,Test,test:rules,19_TEST_RESULTS/test-rules.log,PASS
+D001,Defect,meta read cross-tenant,20_FINDINGS/DEFECT_DETAILS.md,CONFIRMED
+D002,Defect,grant missing company user mirror,20_FINDINGS/DEFECT_DETAILS.md,SUSPECTED
+D003,Defect,dailyPlans publish gate,20_FINDINGS/DEFECT_DETAILS.md,CONFIRMED
+D004,Defect,missing profile API auth,20_FINDINGS/DEFECT_DETAILS.md,CONFIRMED

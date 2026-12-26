@@ -1,0 +1,81 @@
+﻿# Firebase App Hosting — public Next.js Firebase web config
+env:
+  - variable: NEXT_PUBLIC_FIREBASE_API_KEY
+    value: AIzaSyDpk3T_C_z3R7wfFPsb8mbEXW4d205rLQo
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+    value: siteledger-52e17.firebaseapp.com
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    value: siteledger-52e17
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
+    value: siteledger-52e17.firebasestorage.app
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+    value: "1048030031330"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_APP_ID
+    value: 1:1048030031330:web:1d26ee40f6a12082259dbb
+    availability:
+      - BUILD
+      - RUNTIME
+
+  # Registration — public self-service signup off (existing Email/Password login unchanged).
+  - variable: SIGNUP_ENABLED
+    value: "false"
+    availability:
+      - RUNTIME
+  - variable: NEXT_PUBLIC_SIGNUP_ENABLED
+    value: "false"
+    availability:
+      - BUILD
+      - RUNTIME
+
+  # Account Management module — admin provisioning on for designated creator email.
+  - variable: ACCOUNT_CREATION_ENABLED
+    value: "true"
+    availability:
+      - RUNTIME
+  - variable: NEXT_PUBLIC_ACCOUNT_CREATION_ENABLED
+    value: "true"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_ACCOUNT_CREATOR_EMAIL
+    value: thomas@starryhomestead.com
+    availability:
+      - BUILD
+      - RUNTIME
+
+  # Bunny Stream — library id is public config; keys are secrets
+  - variable: BUNNY_STREAM_LIBRARY_ID
+    value: "720303"
+    availability:
+      - RUNTIME
+  - variable: BUNNY_STREAM_API_KEY
+    secret: BUNNY_STREAM_API_KEY
+    availability:
+      - RUNTIME
+  - variable: BUNNY_STREAM_READ_ONLY_API_KEY
+    secret: BUNNY_STREAM_READ_ONLY_API_KEY
+    availability:
+      - RUNTIME
+  - variable: BUNNY_STREAM_EMBED_TOKEN_KEY
+    secret: BUNNY_STREAM_EMBED_TOKEN_KEY
+    availability:
+      - RUNTIME
+  - variable: BUNNY_STREAM_CDN_TOKEN_KEY
+    secret: BUNNY_STREAM_CDN_TOKEN_KEY
+    availability:
+      - RUNTIME

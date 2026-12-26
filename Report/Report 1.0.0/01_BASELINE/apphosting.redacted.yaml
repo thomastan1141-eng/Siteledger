@@ -1,0 +1,81 @@
+﻿# Firebase App Hosting — public Next.js Firebase web config
+env:
+  - variable: NEXT_PUBLIC_FIREBASE_API_KEY
+    value: "[REDACTED]"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+    value: "[REDACTED]"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    value: "[REDACTED]"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
+    value: "[REDACTED]"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+    value: "[REDACTED]"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_APP_ID
+    value: "[REDACTED]"
+    availability:
+      - BUILD
+      - RUNTIME
+
+  # Registration — public self-service signup off (existing Email/Password login unchanged).
+  - variable: SIGNUP_ENABLED
+    value: "[REDACTED]"
+    availability:
+      - RUNTIME
+  - variable: NEXT_PUBLIC_SIGNUP_ENABLED
+    value: "[REDACTED]"
+    availability:
+      - BUILD
+      - RUNTIME
+
+  # Account Management module — admin provisioning on for designated creator email.
+  - variable: ACCOUNT_CREATION_ENABLED
+    value: "[REDACTED]"
+    availability:
+      - RUNTIME
+  - variable: NEXT_PUBLIC_ACCOUNT_CREATION_ENABLED
+    value: "[REDACTED]"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_ACCOUNT_CREATOR_EMAIL
+    value: "[REDACTED]"
+    availability:
+      - BUILD
+      - RUNTIME
+
+  # Bunny Stream — library id is public config; keys are secrets
+  - variable: BUNNY_STREAM_LIBRARY_ID
+    value: "[REDACTED]"
+    availability:
+      - RUNTIME
+  - variable: BUNNY_STREAM_API_KEY
+    secret: BUNNY_STREAM_API_KEY
+    availability:
+      - RUNTIME
+  - variable: BUNNY_STREAM_READ_ONLY_API_KEY
+    secret: BUNNY_STREAM_READ_ONLY_API_KEY
+    availability:
+      - RUNTIME
+  - variable: BUNNY_STREAM_EMBED_TOKEN_KEY
+    secret: BUNNY_STREAM_EMBED_TOKEN_KEY
+    availability:
+      - RUNTIME
+  - variable: BUNNY_STREAM_CDN_TOKEN_KEY
+    secret: BUNNY_STREAM_CDN_TOKEN_KEY
+    availability:
+      - RUNTIME

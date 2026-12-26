@@ -1,0 +1,13 @@
+defect_id,severity,status,module,related_ids,file_path,source_line,summary
+D001,P1,CONFIRMED,MOD-006 Authentication,"FUN-004,PER-003","firestore.rules",283,"Any signed-in active account can read any company meta doc"
+D002,P2,SUSPECTED,MOD-012 Access,"FUN-012,FUN-013","src/lib/server/grant-project-access.ts",76,"Account-management grant does not mirror companies/{id}/users/{uid} unlike shareProjectAccess"
+D003,P2,CONFIRMED,MOD-005 Schedule,"PER-008","firestore.rules",475,"dailyPlans write rules omit clientVisible publish gate present on schedule"
+D004,P1,CONFIRMED,MOD-006 Authentication,"FUN-004,API-*","src/lib/server/auth.ts",33,"Missing users/{uid} profile does not block verifyBearerToken by default"
+D005,P2,NOT_VERIFIED,MOD-010 Firebase,"FB-001","firebase.json",1,"Production deployed rules/indexes may differ from LOCAL_CONFIGURATION"
+D006,P3,SUSPECTED,MOD-012 Access,"FUN-011","src/lib/server/project-access.ts",1,"CLIENT provision with existing email vs UI copy — behavior depends on resolveShareTarget branch"
+D007,P3,CONFIRMED,MOD-015 Operations,"API-034","src/app/api/cron/purge-trashed/route.ts",1,"CRON_SECRET not present in committed apphosting.yaml — production schedule unverified"
+D008,P4,OBSERVATION,MOD-002 Projects,"FUN-020","src/lib/server/project-directory.ts",152,"collectionGroup(members) requires isProjectMemberDoc guard due to workspace members path collision"
+D009,P2,SUSPECTED,MOD-006 Authentication,"PER-001","firestore.rules",237,"Rules enforce accountIsActive; API missing-profile gap may allow pre-profile API access"
+D010,P3,CONFIRMED,MOD-003 Media,"MOD-013 Bunny",tests only,"tests/access/bunny-security.test.ts",1,"Bunny webhook authenticity depends on env secret — production NOT_VERIFIED"
+D011,P4,OBSERVATION,MOD-014 Account Management,"MOD-012","src/components/progress/staff-shell.tsx",47,"/management nav gated by email allowlist client-side; server must enforce on APIs"
+D012,P2,SUSPECTED,MOD-011 Firestore indexes,"DB-*","firestore.indexes.json",189,"Large collectionGroup index surface — drift vs production NOT_VERIFIED"
