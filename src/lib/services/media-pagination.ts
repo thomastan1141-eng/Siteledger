@@ -21,9 +21,18 @@ import {
 import { getFirebaseDb } from "@/lib/firebase";
 import { AUTH_BYPASS, DEMO_MEDIA } from "@/lib/demo";
 import { mediaPath, requireTenantId } from "@/lib/paths";
+import { parseISO } from "date-fns";
+import {
+  singaporeDateKey,
+  singaporeUploadDayBoundsIso,
+} from "@/lib/utils";
 import type { MediaItem, MediaType, MediaVisibility } from "@/lib/types";
 
 export const MEDIA_PAGE_SIZE = 40;
+/** Media library upload-day slices (Journal stays on MEDIA_PAGE_SIZE). */
+export const MEDIA_LIBRARY_DAY_PAGE_SIZE = 50;
+/** Distinct upload dates shown per Media Library dates page. */
+export const MEDIA_LIBRARY_DATES_PAGE_SIZE = 10;
 
 export type MediaSurface = "Media" | "Journal";
 
@@ -116,6 +125,150 @@ export function invalidateMediaPageCache(
   }
 }
 
+type DaySliceCacheEntry = {
+  items: MediaItem[];
+  endCursor: QueryDocumentSnapshot | null;
+  hasNextPage: boolean;
+  fetchedAt: number;
+};
+
+const daySliceCache = new Map<string, DaySliceCacheEntry>();
+const daySliceCacheOrder: string[] = [];
+const MAX_CACHED_DAY_SLICES = 12;
+
+export function makeMediaDayCacheKey(
+  userId: string,
+  filters: MediaPageFilters,
+  uploadDateKey: string,
+  /** Document id we start after, or __first__ for the first slice. */
+  cursorToken: string,
+) {
+  return [
+    userId,
+    requireTenantId(filters.workspaceId),
+    filters.projectId,
+    uploadDateKey,
+    filters.clientOnly ? "client" : "staff",
+    filters.type || "all",
+    filters.visibility || "any",
+    cursorToken,
+  ].join("|");
+}
+
+function dayCacheGet(key: string): DaySliceCacheEntry | undefined {
+  return daySliceCache.get(key);
+}
+
+function dayCacheSet(key: string, entry: DaySliceCacheEntry) {
+  if (daySliceCache.has(key)) {
+    const idx = daySliceCacheOrder.indexOf(key);
+    if (idx >= 0) daySliceCacheOrder.splice(idx, 1);
+  }
+  daySliceCache.set(key, entry);
+  daySliceCacheOrder.push(key);
+  while (daySliceCacheOrder.length > MAX_CACHED_DAY_SLICES) {
+    const oldest = daySliceCacheOrder.shift();
+    if (oldest) daySliceCache.delete(oldest);
+  }
+}
+
+/** Drop upload-day slice cache for a project (all users). */
+export function invalidateMediaDayPageCache(projectId: string) {
+  for (const key of [...daySliceCache.keys()]) {
+    const parts = key.split("|");
+    if (parts[2] === projectId) {
+      daySliceCache.delete(key);
+      const idx = daySliceCacheOrder.indexOf(key);
+      if (idx >= 0) daySliceCacheOrder.splice(idx, 1);
+    }
+  }
+}
+
+/** Clear all upload-day caches for one signed-in user (logout / access revoked). */
+export function invalidateMediaDayPageCacheForUser(userId: string) {
+  const prefix = `${userId}|`;
+  for (const key of [...daySliceCache.keys()]) {
+    if (key.startsWith(prefix)) {
+      daySliceCache.delete(key);
+      const idx = daySliceCacheOrder.indexOf(key);
+      if (idx >= 0) daySliceCacheOrder.splice(idx, 1);
+    }
+  }
+  clearDateListCacheForUser(userId);
+}
+
+type DateListPageCacheEntry = {
+  dateKeys: string[];
+  hasNextPage: boolean;
+  nextPageBeforeExclusive: string | null;
+  fetchedAt: number;
+};
+
+const dateListPageCache = new Map<string, DateListPageCacheEntry>();
+const dateListPageCacheOrder: string[] = [];
+const MAX_CACHED_DATE_LIST_PAGES = 6;
+
+export function makeMediaDatesPageCacheKey(
+  userId: string,
+  filters: MediaPageFilters,
+  pageIndex: number,
+) {
+  return [
+    userId,
+    requireTenantId(filters.workspaceId),
+    filters.projectId,
+    filters.clientOnly ? "client" : "staff",
+    filters.type || "all",
+    filters.visibility || "any",
+    String(pageIndex),
+  ].join("|");
+}
+
+function dateListCacheGet(key: string) {
+  return dateListPageCache.get(key);
+}
+
+function dateListCacheSet(key: string, entry: DateListPageCacheEntry) {
+  if (dateListPageCache.has(key)) {
+    const idx = dateListPageCacheOrder.indexOf(key);
+    if (idx >= 0) dateListPageCacheOrder.splice(idx, 1);
+  }
+  dateListPageCache.set(key, entry);
+  dateListPageCacheOrder.push(key);
+  while (dateListPageCacheOrder.length > MAX_CACHED_DATE_LIST_PAGES) {
+    const oldest = dateListPageCacheOrder.shift();
+    if (oldest) dateListPageCache.delete(oldest);
+  }
+}
+
+function clearDateListCacheForProject(projectId: string) {
+  for (const key of [...dateListPageCache.keys()]) {
+    const parts = key.split("|");
+    if (parts[2] === projectId) {
+      dateListPageCache.delete(key);
+      const idx = dateListPageCacheOrder.indexOf(key);
+      if (idx >= 0) dateListPageCacheOrder.splice(idx, 1);
+    }
+  }
+}
+
+function clearDateListCacheForUser(userId: string) {
+  const prefix = `${userId}|`;
+  for (const key of [...dateListPageCache.keys()]) {
+    if (key.startsWith(prefix)) {
+      dateListPageCache.delete(key);
+      const idx = dateListPageCacheOrder.indexOf(key);
+      if (idx >= 0) dateListPageCacheOrder.splice(idx, 1);
+    }
+  }
+}
+
+export function invalidateMediaLibraryCaches(projectId: string) {
+  invalidateMediaPageCache(projectId, "Media");
+  invalidateMediaDayPageCache(projectId);
+  clearDateListCacheForProject(projectId);
+}
+
 /** @internal — vitest only */
 export function __mediaPageCacheStatsForTests() {
   return {
@@ -143,6 +296,164 @@ export function __seedMediaPageCacheForTests(
 export function __clearMediaPageCacheForTests() {
   pageCache.clear();
   pageCacheOrder.length = 0;
+  daySliceCache.clear();
+  daySliceCacheOrder.length = 0;
+  dateListPageCache.clear();
+  dateListPageCacheOrder.length = 0;
+}
+
+function uploadDateKeyFromCreatedAt(iso: string): string {
+  const d = parseISO(iso);
+  if (Number.isNaN(d.getTime())) return singaporeDateKey();
+  return singaporeDateKey(d);
+}
+
+async function fetchLatestMatchingMediaDoc(
+  filters: MediaPageFilters,
+  beforeExclusive: string | null,
+): Promise<QueryDocumentSnapshot | null> {
+  const ws = requireTenantId(filters.workspaceId);
+  const constraints: QueryConstraint[] = [...buildConstraints(filters)];
+  if (beforeExclusive) {
+    constraints.push(where("createdAt", "<", beforeExclusive));
+  }
+  constraints.push(limit(1));
+  const snap = await getDocs(
+    query(
+      collection(getFirebaseDb(), mediaPath(filters.projectId, ws)),
+      ...constraints,
+    ),
+  );
+  if (snap.empty) return null;
+  return snap.docs[0]!;
+}
+
+export type MediaUploadDatesPageResult = {
+  dateKeys: string[];
+  hasNextPage: boolean;
+  /** Pass as beforeExclusive when loading the next dates page. */
+  nextPageBeforeExclusive: string | null;
+};
+
+function demoLatestDoc(
+  filters: MediaPageFilters,
+  beforeExclusive: string | null,
+): MediaItem | null {
+  let items = DEMO_MEDIA.filter((m) => m.projectId === filters.projectId);
+  if (filters.clientOnly) {
+    items = items.filter(
+      (m) =>
+        m.clientVisible === true ||
+        m.visibility === "client_visible" ||
+        m.visibility === "handover",
+    );
+  }
+  if (filters.type) items = items.filter((m) => m.type === filters.type);
+  if (filters.visibility) {
+    items = items.filter((m) => m.visibility === filters.visibility);
+  }
+  items = items
+    .filter((m) => !beforeExclusive || m.createdAt < beforeExclusive)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return items[0] ?? null;
+}
+
+function demoDiscoverUploadDatesPage(
+  filters: MediaPageFilters,
+  beforeExclusive: string | null,
+  onDateDiscovered?: (dateKey: string) => void,
+): MediaUploadDatesPageResult {
+  const dateKeys: string[] = [];
+  let before = beforeExclusive;
+  for (let i = 0; i < MEDIA_LIBRARY_DATES_PAGE_SIZE; i += 1) {
+    const item = demoLatestDoc(filters, before);
+    if (!item) break;
+    const key = uploadDateKeyFromCreatedAt(item.createdAt);
+    dateKeys.push(key);
+    onDateDiscovered?.(key);
+    before = singaporeUploadDayBoundsIso(key).startIso;
+  }
+  let hasNextPage = false;
+  let nextPageBeforeExclusive: string | null = null;
+  if (dateKeys.length === MEDIA_LIBRARY_DATES_PAGE_SIZE) {
+    const oldest = dateKeys[dateKeys.length - 1]!;
+    nextPageBeforeExclusive = singaporeUploadDayBoundsIso(oldest).startIso;
+    hasNextPage = demoLatestDoc(filters, nextPageBeforeExclusive) !== null;
+  }
+  return { dateKeys, hasNextPage, nextPageBeforeExclusive };
+}
+
+/**
+ * Discover up to 10 distinct Singapore upload dates (from createdAt), newest first.
+ * Each step: latest media with createdAt &lt; previous day start (after first hit).
+ */
+export async function discoverMediaUploadDatesPage(
+  userId: string,
+  filters: MediaPageFilters,
+  options: {
+    pageIndex: number;
+    /** Start strictly before this instant; null = from latest media. */
+    beforeExclusive?: string | null;
+    onDateDiscovered?: (dateKey: string) => void;
+    bypassCache?: boolean;
+  },
+): Promise<MediaUploadDatesPageResult> {
+  const pageIndex = Math.max(0, options.pageIndex);
+  const cacheKey = makeMediaDatesPageCacheKey(userId, filters, pageIndex);
+
+  if (!options.bypassCache) {
+    const hit = dateListCacheGet(cacheKey);
+    if (hit) {
+      return {
+        dateKeys: hit.dateKeys,
+        hasNextPage: hit.hasNextPage,
+        nextPageBeforeExclusive: hit.nextPageBeforeExclusive,
+      };
+    }
+  }
+
+  if (AUTH_BYPASS) {
+    const demo = demoDiscoverUploadDatesPage(
+      filters,
+      options.beforeExclusive ?? null,
+      options.onDateDiscovered,
+    );
+    dateListCacheSet(cacheKey, { ...demo, fetchedAt: Date.now() });
+    return demo;
+  }
+
+  const dateKeys: string[] = [];
+  let before = options.beforeExclusive ?? null;
+
+  for (let i = 0; i < MEDIA_LIBRARY_DATES_PAGE_SIZE; i += 1) {
+    const doc = await fetchLatestMatchingMediaDoc(filters, before);
+    if (!doc) break;
+    const data = doc.data() as Omit<MediaItem, "id">;
+    const key = uploadDateKeyFromCreatedAt(data.createdAt);
+    dateKeys.push(key);
+    options.onDateDiscovered?.(key);
+    before = singaporeUploadDayBoundsIso(key).startIso;
+  }
+
+  let hasNextPage = false;
+  let nextPageBeforeExclusive: string | null = null;
+  if (dateKeys.length === MEDIA_LIBRARY_DATES_PAGE_SIZE) {
+    const oldest = dateKeys[dateKeys.length - 1]!;
+    nextPageBeforeExclusive = singaporeUploadDayBoundsIso(oldest).startIso;
+    const probe = await fetchLatestMatchingMediaDoc(
+      filters,
+      nextPageBeforeExclusive,
+    );
+    hasNextPage = probe !== null;
+  }
+
+  const result: MediaUploadDatesPageResult = {
+    dateKeys,
+    hasNextPage,
+    nextPageBeforeExclusive,
+  };
+  dateListCacheSet(cacheKey, { ...result, fetchedAt: Date.now() });
+  return result;
 }
 
 function mapDocs(docs: QueryDocumentSnapshot[]): MediaItem[] {
@@ -412,4 +723,123 @@ export async function listLatestMedia(
     ),
   );
   return mapDocs(snap.docs);
+}
+
+function buildUploadDayConstraints(
+  filters: MediaPageFilters,
+  uploadDateKey: string,
+): QueryConstraint[] {
+  const { startIso, endExclusiveIso } = singaporeUploadDayBoundsIso(uploadDateKey);
+  const constraints: QueryConstraint[] = [];
+  if (filters.clientOnly) {
+    constraints.push(where("clientVisible", "==", true));
+  }
+  constraints.push(where("mediaLifecycle", "==", "active"));
+  constraints.push(where("createdAt", ">=", startIso));
+  constraints.push(where("createdAt", "<", endExclusiveIso));
+  if (filters.type) {
+    constraints.push(where("type", "==", filters.type));
+  }
+  if (filters.visibility && !filters.clientOnly) {
+    constraints.push(where("visibility", "==", filters.visibility));
+  }
+  constraints.push(orderBy("createdAt", "desc"));
+  return constraints;
+}
+
+function demoUploadDaySlice(
+  filters: MediaPageFilters,
+  uploadDateKey: string,
+  startAfterDoc: QueryDocumentSnapshot | null,
+): MediaUploadDaySliceResult {
+  const { startIso, endExclusiveIso } = singaporeUploadDayBoundsIso(uploadDateKey);
+  let items = DEMO_MEDIA.filter((m) => m.projectId === filters.projectId);
+  if (filters.clientOnly) {
+    items = items.filter(
+      (m) =>
+        m.clientVisible === true ||
+        m.visibility === "client_visible" ||
+        m.visibility === "handover",
+    );
+  }
+  if (filters.type) items = items.filter((m) => m.type === filters.type);
+  if (filters.visibility) {
+    items = items.filter((m) => m.visibility === filters.visibility);
+  }
+  items = items
+    .filter((m) => {
+      const t = m.createdAt;
+      return t >= startIso && t < endExclusiveIso;
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+  let start = 0;
+  if (startAfterDoc) {
+    const afterId = startAfterDoc.id;
+    const idx = items.findIndex((m) => m.id === afterId);
+    start = idx >= 0 ? idx + 1 : items.length;
+  }
+  const slice = items.slice(start, start + MEDIA_LIBRARY_DAY_PAGE_SIZE);
+  return {
+    items: slice,
+    endCursor: null,
+    hasNextPage: slice.length === MEDIA_LIBRARY_DAY_PAGE_SIZE,
+  };
+}
+
+export type MediaUploadDaySliceResult = {
+  items: MediaItem[];
+  endCursor: QueryDocumentSnapshot | null;
+  hasNextPage: boolean;
+};
+
+/**
+ * One cursor page for a single Singapore upload day (createdAt bounds).
+ * No getCountFromServer — hasNextPage when a full page (50) is returned.
+ */
+export async function listMediaUploadDaySlice(
+  userId: string,
+  filters: MediaPageFilters,
+  uploadDateKey: string,
+  startAfterDoc: QueryDocumentSnapshot | null,
+  options?: { bypassCache?: boolean },
+): Promise<MediaUploadDaySliceResult> {
+  const cursorToken = startAfterDoc?.id ?? "__first__";
+  const key = makeMediaDayCacheKey(userId, filters, uploadDateKey, cursorToken);
+
+  if (!options?.bypassCache) {
+    const hit = dayCacheGet(key);
+    if (hit) {
+      return {
+        items: hit.items,
+        endCursor: hit.endCursor,
+        hasNextPage: hit.hasNextPage,
+      };
+    }
+  }
+
+  if (AUTH_BYPASS) {
+    const demo = demoUploadDaySlice(filters, uploadDateKey, startAfterDoc);
+    dayCacheSet(key, { ...demo, fetchedAt: Date.now() });
+    return demo;
+  }
+
+  const ws = requireTenantId(filters.workspaceId);
+  const constraints: QueryConstraint[] = [...buildUploadDayConstraints(filters, uploadDateKey)];
+  if (startAfterDoc) constraints.push(startAfter(startAfterDoc));
+  constraints.push(limit(MEDIA_LIBRARY_DAY_PAGE_SIZE));
+
+  const snap = await getDocs(
+    query(
+      collection(getFirebaseDb(), mediaPath(filters.projectId, ws)),
+      ...constraints,
+    ),
+  );
+
+  const items = mapDocs(snap.docs);
+  const endCursor = snap.docs.length ? snap.docs[snap.docs.length - 1]! : null;
+  const hasNextPage = items.length === MEDIA_LIBRARY_DAY_PAGE_SIZE;
+  const result: MediaUploadDaySliceResult = { items, endCursor, hasNextPage };
+  dayCacheSet(key, { ...result, fetchedAt: Date.now() });
+  return result;
 }

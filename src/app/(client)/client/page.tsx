@@ -16,6 +16,7 @@ import {
 } from "@/components/progress/status";
 import { useClientProject } from "@/lib/client-project";
 import { listClientVisiblePlans } from "@/lib/services/daily-plans";
+import { planDisplaySummary } from "@/lib/calendar-rich-text";
 import type { DailyPlan } from "@/lib/types";
 import { formatDate, formatDateTime, getProjectDisplayName, singaporeDateKey } from "@/lib/utils";
 
@@ -180,7 +181,7 @@ export default function ClientOverviewPage() {
               >
                 <strong>{formatDate(plan.date)}</strong>
                 <div style={{ marginTop: 6, color: "var(--site-text-secondary)" }}>
-                  {plan.items.map((i) => i.workText).join(" · ")}
+                  {planDisplaySummary(plan)}
                 </div>
               </li>
             ))}

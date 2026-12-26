@@ -38,6 +38,7 @@ import {
   completeOnboardingClient,
   getUserProfile,
 } from "./services/users";
+import { invalidateMediaDayPageCacheForUser } from "./services/media-pagination";
 import type { AppUser, UserRole } from "./types";
 
 type SignupInput = {
@@ -317,6 +318,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setProfile(DEMO_ADMIN);
           return;
         }
+        const uid = user?.uid || profile?.uid;
+        if (uid) invalidateMediaDayPageCacheForUser(uid);
         clearSessionMarkers();
         broadcastAuthEvent("logout");
         await signOut(getFirebaseAuth());

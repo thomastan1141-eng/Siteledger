@@ -156,8 +156,10 @@ function requireWorkspaceId(workspaceId?: string | null) {
   return requireTenantId(workspaceId);
 }
 
-function sortByUpdatedAtDesc(projects: Project[]) {
-  return projects.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+function sortByCreatedAtDesc(projects: Project[]) {
+  return projects.sort((a, b) =>
+    String(b.createdAt || "").localeCompare(String(a.createdAt || "")),
+  );
 }
 
 /** Statuses allowed in Client list queries (must match readable Rules set). */
@@ -185,7 +187,9 @@ export async function listProjects(options?: {
     let projects = [...demoProjects]
       .filter((p) => (p.workspaceId || COMPANY_ID) === ws)
       .filter((p) => statuses.includes(p.status))
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      .sort((a, b) =>
+        String(b.createdAt || "").localeCompare(String(a.createdAt || "")),
+      );
     if (options?.createdByUid) {
       projects = projects.filter((p) => p.createdBy === options.createdByUid);
     }
@@ -208,7 +212,7 @@ export async function listProjects(options?: {
       where("status", "in", statuses),
     );
     const snap = await getDocs(ownedQuery);
-    return sortByUpdatedAtDesc(
+    return sortByCreatedAtDesc(
       snap.docs
         .map((d) => mapProject(d.id, d.data()))
         .filter((p) => (p.workspaceId || p.companyId || COMPANY_ID) === ws),
@@ -223,7 +227,7 @@ export async function listProjects(options?: {
       where("status", "in", statuses),
     );
     const snap = await getDocs(staffQuery);
-    return sortByUpdatedAtDesc(
+    return sortByCreatedAtDesc(
       snap.docs
         .map((d) => mapProject(d.id, d.data()))
         .filter((p) => (p.workspaceId || p.companyId || COMPANY_ID) === ws),
@@ -239,12 +243,12 @@ export async function listProjects(options?: {
 
   try {
     const snap = await getDocs(q);
-    return sortByUpdatedAtDesc(snap.docs.map((d) => mapProject(d.id, d.data())));
+    return sortByCreatedAtDesc(snap.docs.map((d) => mapProject(d.id, d.data())));
   } catch (err) {
     // Legacy docs missing workspaceId: path-scoped status filter only.
     console.warn("[listProjects] scoped query failed, falling back", err);
     const snap = await getDocs(query(col, where("status", "in", statuses)));
-    return sortByUpdatedAtDesc(
+    return sortByCreatedAtDesc(
       snap.docs
         .map((d) => mapProject(d.id, d.data()))
         .filter(
@@ -294,7 +298,7 @@ export type MyProject = Project & {
 export async function fetchMyProjects(): Promise<MyProject[]> {
   if (AUTH_BYPASS) {
     return [...demoProjects].sort((a, b) =>
-      b.updatedAt.localeCompare(a.updatedAt),
+      String(b.createdAt || "").localeCompare(String(a.createdAt || "")),
     );
   }
   const current = getFirebaseAuth().currentUser;
@@ -418,7 +422,9 @@ export async function listClientProjects(
           wsList.includes(p.workspaceId || COMPANY_ID) &&
           LISTABLE_PROJECT_STATUSES.includes(p.status),
       )
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      .sort((a, b) =>
+        String(b.createdAt || "").localeCompare(String(a.createdAt || "")),
+      );
   }
 
   const candidates = Array.from(
@@ -448,7 +454,7 @@ export async function listClientProjects(
   }
 
   const seen = new Set<string>();
-  return sortByUpdatedAtDesc(
+  return sortByCreatedAtDesc(
     all.filter((p) => {
       const key = `${p.workspaceId || p.companyId}:${p.id}`;
       if (seen.has(key)) return false;
@@ -723,6 +729,7 @@ export async function updateProject(
   delete nextPatch.workspaceId;
   delete nextPatch.companyId;
   delete nextPatch.createdBy;
+  delete nextPatch.createdAt;
 
   const next = {
     ...current,

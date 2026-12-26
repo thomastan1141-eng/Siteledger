@@ -8,29 +8,25 @@ import type {
   SelectHTMLAttributes,
   TextareaHTMLAttributes,
 } from "react";
+import {
+  Badge as UiBadge,
+  Button,
+  EmptyState,
+  Input,
+  PageHeader,
+  Select,
+  Textarea,
+} from "@/components/ui";
 import { cn } from "@/lib/utils";
 
-export function SitePageHeader({
-  kicker,
-  title,
-  description,
-  action,
-}: {
+export function SitePageHeader(props: {
   kicker?: string;
   title: string;
   description?: string;
   action?: ReactNode;
+  meta?: ReactNode;
 }) {
-  return (
-    <header className="site-page-head">
-      <div>
-        {kicker ? <div className="site-page-kicker">{kicker}</div> : null}
-        <h1 className="site-page-title">{title}</h1>
-        {description ? <p className="site-page-desc">{description}</p> : null}
-      </div>
-      {action}
-    </header>
-  );
+  return <PageHeader {...props} />;
 }
 
 export function SiteSection({
@@ -45,7 +41,7 @@ export function SiteSection({
   children: ReactNode;
 }) {
   return (
-    <section className="site-section">
+    <section className="site-section sl-card sl-card--padded">
       <div className="site-section-head">
         <div>
           <h2 className="site-section-title">{title}</h2>
@@ -70,27 +66,21 @@ export function SiteButton({
   variant?: "primary" | "accent" | "ghost" | "soft";
   href?: string;
 }) {
-  const classes = cn(
-    "site-btn",
-    variant === "primary" && "site-btn-primary",
-    variant === "accent" && "site-btn-accent",
-    variant === "ghost" && "site-btn-ghost",
-    variant === "soft" && "site-btn-soft",
-    className,
-  );
-
-  if (href) {
-    return (
-      <Link href={href} className={classes} style={props.style}>
-        {children}
-      </Link>
-    );
-  }
-
+  const map = {
+    primary: "primary",
+    accent: "accent",
+    ghost: "ghost",
+    soft: "soft",
+  } as const;
   return (
-    <button className={classes} {...props}>
+    <Button
+      variant={map[variant]}
+      className={cn("site-btn", className)}
+      href={href}
+      {...props}
+    >
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -104,23 +94,23 @@ export function SiteField({
   className?: string;
 }) {
   return (
-    <div className={cn("site-field", className)}>
-      <label className="site-label">{label}</label>
+    <div className={cn("site-field sl-field", className)}>
+      <label className="site-label sl-label">{label}</label>
       {children}
     </div>
   );
 }
 
 export function SiteInput(props: InputHTMLAttributes<HTMLInputElement>) {
-  return <input className="site-input" {...props} />;
+  return <Input className="site-input" {...props} />;
 }
 
 export function SiteTextarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return <textarea className="site-textarea" {...props} />;
+  return <Textarea className="site-textarea" {...props} />;
 }
 
 export function SiteSelect(props: SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select className="site-select" {...props} />;
+  return <Select className="site-select" {...props} />;
 }
 
 export function SitePill({
@@ -130,10 +120,16 @@ export function SitePill({
   children: ReactNode;
   tone?: "neutral" | "accent" | "success" | "warning" | "danger" | "dark";
 }) {
+  const uiTone =
+    tone === "accent"
+      ? "accent"
+      : tone === "success"
+        ? "success"
+        : "neutral";
   return (
-    <span className="site-pill" data-tone={tone === "neutral" ? undefined : tone}>
+    <UiBadge className="site-pill" tone={uiTone}>
       {children}
-    </span>
+    </UiBadge>
   );
 }
 
@@ -144,12 +140,7 @@ export function SiteEmpty({
   title: string;
   description?: string;
 }) {
-  return (
-    <div className="site-empty">
-      <strong>{title}</strong>
-      {description ? <p style={{ marginTop: 8 }}>{description}</p> : null}
-    </div>
-  );
+  return <EmptyState title={title} description={description} />;
 }
 
 export function SiteSpinner({ label = "Loading workspace…" }: { label?: string }) {
@@ -168,5 +159,22 @@ export function SiteStep({
       <span className="site-step-num">{number}</span>
       <span className="site-step-label">{label}</span>
     </div>
+  );
+}
+
+/** @deprecated use SiteButton with href */
+export function SiteLinkButton({
+  href,
+  children,
+  className,
+}: {
+  href: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <Link href={href} className={cn("site-btn site-btn-ghost", className)}>
+      {children}
+    </Link>
   );
 }

@@ -127,7 +127,7 @@ export default function ProjectDetailsPage() {
     if (!Number.isFinite(n) || n < 1) return 1;
     return Math.floor(n);
   })();
-  // Overview tab embeds the 12-week timeline + monthly calendar, so it gets
+  // Overview tab embeds the week timeline + monthly calendar, so it gets
   // the "wide" section width; other tabs (journal/media/settings) stay normal.
   usePageWidth(tab === "overview" ? "wide" : "normal");
   const [mediaTab, setMediaTab] = useState<"photos" | "videos" | "all">("all");
@@ -509,53 +509,60 @@ export default function ProjectDetailsPage() {
           />
 
           {/* 4. Project schedule — Timeline then Monthly calendar */}
-          <div className="site-schedule-dates">
-            <SiteField label="Project commence date">
-              <SiteInput
-                type="date"
-                value={project.startDate || ""}
-                disabled={!canEditSettings}
-                onChange={async (e) => {
-                  if (!canEditSettings) return;
-                  const startDate = e.target.value;
-                  setProject(
-                    await updateProject(
-                      project.id,
-                      { startDate },
-                      project.workspaceId,
-                    ),
-                  );
-                }}
-              />
-            </SiteField>
-            <SiteField label="Target handover date">
-              <SiteInput
-                type="date"
-                value={project.contractCompletionDate || ""}
-                disabled={!canEditSettings}
-                onChange={async (e) => {
-                  if (!canEditSettings) return;
-                  const contractCompletionDate = e.target.value;
-                  setProject(
-                    await updateProject(
-                      project.id,
-                      {
-                        contractCompletionDate,
-                        forecastCompletionDate:
-                          project.forecastCompletionDate ||
-                          contractCompletionDate,
-                      },
-                      project.workspaceId,
-                    ),
-                  );
-                }}
-              />
-            </SiteField>
-          </div>
-
           <SiteSection
             title="Project schedule"
-            description="12-week stage plan and the monthly work calendar for this site."
+            description="Stage timeline from commence to target handover, plus the monthly work calendar."
+            action={
+              <div className="site-schedule-dates-inline">
+                <SiteField
+                  label="Project commence date"
+                  className="site-schedule-date-field"
+                >
+                  <SiteInput
+                    type="date"
+                    value={project.startDate || ""}
+                    disabled={!canEditSettings}
+                    onChange={async (e) => {
+                      if (!canEditSettings) return;
+                      const startDate = e.target.value;
+                      setProject(
+                        await updateProject(
+                          project.id,
+                          { startDate },
+                          project.workspaceId,
+                        ),
+                      );
+                    }}
+                  />
+                </SiteField>
+                <SiteField
+                  label="Target handover date"
+                  className="site-schedule-date-field"
+                >
+                  <SiteInput
+                    type="date"
+                    value={project.contractCompletionDate || ""}
+                    disabled={!canEditSettings}
+                    onChange={async (e) => {
+                      if (!canEditSettings) return;
+                      const contractCompletionDate = e.target.value;
+                      setProject(
+                        await updateProject(
+                          project.id,
+                          {
+                            contractCompletionDate,
+                            forecastCompletionDate:
+                              project.forecastCompletionDate ||
+                              contractCompletionDate,
+                          },
+                          project.workspaceId,
+                        ),
+                      );
+                    }}
+                  />
+                </SiteField>
+              </div>
+            }
           >
             <WeekTimeline
               project={project}

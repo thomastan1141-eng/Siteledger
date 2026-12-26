@@ -32,10 +32,13 @@ export function SimpleMediaUploader({
   projectId,
   workspaceId,
   onUploaded,
+  compact,
 }: {
   projectId: string;
   workspaceId: string;
   onUploaded?: () => void;
+  /** Library toolbar: work date only, no time field. */
+  compact?: boolean;
 }) {
   const { profile } = useAuth();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -48,8 +51,9 @@ export function SimpleMediaUploader({
 
   const capturedAt = useMemo(() => {
     if (!date) return new Date().toISOString();
+    if (compact) return `${date}T12:00:00+08:00`;
     return `${date}T${time || "00:00"}:00`;
-  }, [date, time]);
+  }, [date, time, compact]);
 
   function updateQueueItem(id: string, patch: Partial<QueuedFile>) {
     setQueue((prev) =>
@@ -171,32 +175,36 @@ export function SimpleMediaUploader({
       style={{
         display: "grid",
         gap: 14,
-        border: "1px solid var(--site-border, #e5e7eb)",
-        borderRadius: 12,
-        padding: 16,
+        border: compact ? undefined : "1px solid var(--site-border, #e5e7eb)",
+        borderRadius: compact ? undefined : 12,
+        padding: compact ? 0 : 16,
       }}
     >
       <div
         style={{
           display: "grid",
           gap: 12,
-          gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))",
+          gridTemplateColumns: compact
+            ? "minmax(120px, 160px)"
+            : "repeat(auto-fit, minmax(140px, 1fr))",
         }}
       >
-        <SiteField label="Date">
+        <SiteField label={compact ? "Work date" : "Date"}>
           <SiteInput
             type="date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
           />
         </SiteField>
-        <SiteField label="Time">
-          <SiteInput
-            type="time"
-            value={time}
-            onChange={(e) => setTime(e.target.value)}
-          />
-        </SiteField>
+        {compact ? null : (
+          <SiteField label="Time">
+            <SiteInput
+              type="time"
+              value={time}
+              onChange={(e) => setTime(e.target.value)}
+            />
+          </SiteField>
+        )}
       </div>
 
       <label

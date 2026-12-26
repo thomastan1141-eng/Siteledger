@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  invalidateMediaDayPageCache,
   invalidateMediaPageCache,
   listMediaPage,
   type MediaPageFilters,
@@ -47,6 +48,9 @@ export function useMediaPage(input: {
     try {
       if (opts?.bypassCache) {
         invalidateMediaPageCache(input.filters.projectId, input.surface);
+        if (input.surface === "Media") {
+          invalidateMediaDayPageCache(input.filters.projectId);
+        }
       }
       const result = await listMediaPage(input.filters, {
         surface: input.surface,

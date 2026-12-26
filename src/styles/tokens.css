@@ -1,0 +1,78 @@
+/**
+ * SiteLedger Global UI — design tokens.
+ * Legacy --site-* aliases keep existing modules working during migration.
+ */
+:root {
+  --sl-bg: #f8f7f4;
+  --sl-surface: #ffffff;
+  --sl-text: #171717;
+  --sl-text-secondary: #737373;
+  --sl-border: #ebe9e6;
+  --sl-accent: #c2410c;
+  --sl-accent-hover: #9a3412;
+  --sl-accent-soft: #fff7ed;
+
+  --sl-success: #15803d;
+  --sl-success-soft: #f0fdf4;
+  --sl-warning: #b45309;
+  --sl-warning-soft: #fffbeb;
+  --sl-danger: #b91c1c;
+  --sl-danger-soft: #fef2f2;
+
+  --sl-radius-card: 8px;
+  --sl-radius-button: 5px;
+  --sl-border-width: 1px;
+
+  --sl-space-1: 4px;
+  --sl-space-2: 8px;
+  --sl-space-3: 12px;
+  --sl-space-4: 16px;
+  --sl-space-5: 20px;
+  --sl-space-6: 24px;
+  --sl-space-8: 32px;
+
+  --sl-font: var(--font-site-sans), Inter, "Helvetica Neue", Arial, sans-serif;
+  --sl-shadow-subtle: 0 1px 2px rgba(23, 23, 23, 0.04);
+
+  --sl-input-height: 36px;
+  --sl-button-height: 34px;
+
+  --sl-page-padding-x: 3%;
+
+  /* Legacy progress portal aliases */
+  --site-bg: var(--sl-bg);
+  --site-surface: var(--sl-surface);
+  --site-surface-soft: #f3f2ef;
+
+  --site-text: var(--sl-text);
+  --site-text-secondary: var(--sl-text-secondary);
+  --site-text-light: #a3a3a3;
+
+  --site-border: var(--sl-border);
+  --site-border-strong: #dcd9d4;
+
+  --site-primary: #171717;
+  --site-primary-hover: #0a0a0a;
+
+  --site-accent: var(--sl-accent);
+  --site-accent-soft: var(--sl-accent-soft);
+
+  --site-success: var(--sl-success);
+  --site-success-soft: var(--sl-success-soft);
+
+  --site-warning: var(--sl-warning);
+  --site-warning-soft: var(--sl-warning-soft);
+
+  --site-danger: var(--sl-danger);
+  --site-danger-soft: var(--sl-danger-soft);
+
+  --site-radius: var(--sl-radius-button);
+  --site-radius-lg: var(--sl-radius-card);
+
+  --site-max-normal: none;
+  --site-max-wide: none;
+  --site-max-data: none;
+  --site-max-narrow: 720px;
+
+  --font-site: var(--sl-font);
+}

@@ -8,31 +8,33 @@ import {
   SiteSelect,
   SiteSpinner,
 } from "@/components/progress/primitives";
-import { BunnyVideoUploader } from "@/components/media/bunny-video-uploader";
-import { ProgressMediaGrid } from "@/components/progress/media-grid";
-import { MediaPaginationBar } from "@/components/progress/media-pagination-bar";
+import { MediaDateList } from "@/components/media/media-date-list";
+import { MediaLibraryUploadDialog } from "@/components/media/media-library-upload-dialog";
 import { useAuth } from "@/lib/auth-context";
-import { useMediaPage } from "@/lib/hooks/use-media-page";
+import { invalidateMediaLibraryCaches } from "@/lib/services/media-pagination";
 import { fetchMyProjects, type MyProject } from "@/lib/services/projects";
 import type { MediaType, MediaVisibility } from "@/lib/types";
 import { getProjectDisplayName } from "@/lib/utils";
 
-function parsePage(raw: string | null) {
-  const n = Number(raw || "1");
-  if (!Number.isFinite(n) || n < 1) return 1;
-  return Math.floor(n);
+function resolveFilter(searchParams: URLSearchParams) {
+  const filter = searchParams.get("filter");
+  if (filter) return filter;
+  const type = searchParams.get("type");
+  if (type === "photo" || type === "video") return type;
+  return "all";
 }
 
 export default function MediaLibraryPage() {
-  const { profile } = useAuth();
+  const { profile, user } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const [projects, setProjects] = useState<MyProject[]>([]);
   const [loading, setLoading] = useState(true);
+  const [uploadOpen, setUploadOpen] = useState(false);
 
   const projectId = searchParams.get("projectId") || "";
-  const page = parsePage(searchParams.get("page"));
-  const filter = searchParams.get("filter") || "all";
+  const filter = resolveFilter(searchParams);
+  const userId = profile?.uid || user?.uid || "";
 
   const selectedProject = projects.find((p) => p.id === projectId) || null;
   const projectWorkspaceId =
@@ -41,6 +43,11 @@ export default function MediaLibraryPage() {
     selectedProject && profile?.uid && selectedProject.createdBy === profile.uid,
   );
   const isClientMember = selectedProject?.memberType === "CLIENT";
+  const canUploadMedia =
+    Boolean(projectId && projectWorkspaceId) &&
+    !isClientMember &&
+    (Boolean(selectedProject?.isOwner) ||
+      selectedProject?.effectivePermissions?.uploadMedia === true);
   const canManageMediaVisibility =
     Boolean(selectedProject?.isOwner) ||
     (!isClientMember &&
@@ -73,23 +80,24 @@ export default function MediaLibraryPage() {
     visibilityFilter,
   ]);
 
-  const pager = useMediaPage({
-    enabled: Boolean(filters),
-    surface: "Media",
-    filters,
-    page,
-    onPageClamp: (resolved) =>
-      replaceParams({ page: resolved <= 1 ? null : String(resolved) }),
-  });
-
   function replaceParams(patch: Record<string, string | null>) {
     const params = new URLSearchParams(searchParams.toString());
     for (const [key, value] of Object.entries(patch)) {
       if (value === null || value === "") params.delete(key);
       else params.set(key, value);
     }
+    params.delete("type");
+    params.delete("page");
     const qs = params.toString();
     router.replace(qs ? `/media?${qs}` : "/media", { scroll: false });
+  }
+
+  function clearFilters() {
+    replaceParams({ filter: null });
+  }
+
+  function onMediaChanged() {
+    if (projectId) invalidateMediaLibraryCaches(projectId);
   }
 
   useEffect(() => {
@@ -104,7 +112,7 @@ export default function MediaLibraryPage() {
         if (cancelled) return;
         setProjects(data);
         if (!projectId && data[0]) {
-          replaceParams({ projectId: data[0].id, page: null });
+          replaceParams({ projectId: data[0].id });
         }
       } catch {
         if (!cancelled) setProjects([]);
@@ -118,11 +126,6 @@ export default function MediaLibraryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.uid]);
 
-  // Clear stale grid immediately when switching projects.
-  useEffect(() => {
-    // project change is handled by useMediaPage; ensure URL page resets when project changes via select
-  }, [projectId]);
-
   if (loading) return <SiteSpinner />;
 
   return (
@@ -130,33 +133,19 @@ export default function MediaLibraryPage() {
       <SitePageHeader
         kicker="Archive"
         title="Media library"
-        description="Browse site photos and videos across projects."
-        action={
-          projectId ? (
-            <SiteButton href={`/projects/${projectId}/update`} variant="accent">
-              Upload today
-            </SiteButton>
-          ) : null
-        }
+        description="Browse site photos and videos by upload date (Singapore time)."
       />
 
-      <div
-        style={{
-          display: "flex",
-          gap: 10,
-          flexWrap: "wrap",
-          marginBottom: 20,
-          maxWidth: 560,
-        }}
-      >
+      <div className="site-media-library-toolbar">
         <SiteSelect
+          className="site-media-library-toolbar-project"
           value={projectId}
           onChange={(e) =>
             replaceParams({
               projectId: e.target.value || null,
-              page: null,
             })
           }
+          aria-label="Project"
         >
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
@@ -164,14 +153,15 @@ export default function MediaLibraryPage() {
             </option>
           ))}
         </SiteSelect>
+
         <SiteSelect
           value={filter}
           onChange={(e) =>
             replaceParams({
               filter: e.target.value === "all" ? null : e.target.value,
-              page: null,
             })
           }
+          aria-label="Media type"
         >
           <option value="all">All</option>
           <option value="photo">Photos</option>
@@ -184,46 +174,47 @@ export default function MediaLibraryPage() {
             </>
           ) : null}
         </SiteSelect>
+
+        <SiteButton type="button" variant="ghost" onClick={clearFilters}>
+          Clear filters
+        </SiteButton>
+
+        {canUploadMedia ? (
+          <SiteButton
+            type="button"
+            variant="accent"
+            onClick={() => setUploadOpen(true)}
+          >
+            Upload
+          </SiteButton>
+        ) : null}
       </div>
 
-      {projectId && projectWorkspaceId && !isClientMember ? (
-        <div style={{ marginBottom: 20 }}>
-          <BunnyVideoUploader
-            projectId={projectId}
-            workspaceId={projectWorkspaceId}
-            onUploaded={() => void pager.reload({ bypassCache: true })}
-          />
-        </div>
+      {filters && userId && projectWorkspaceId ? (
+        <MediaDateList
+          filters={filters}
+          userId={userId}
+          workspaceId={projectWorkspaceId}
+          canDelete={isCreator}
+          canManageVisibility={canManageMediaVisibility}
+          onMediaChanged={onMediaChanged}
+        />
       ) : null}
-
-      {pager.loading && !pager.items.length ? <SiteSpinner /> : null}
-      {pager.error ? (
-        <p style={{ color: "var(--site-text-secondary)" }}>{pager.error}</p>
-      ) : null}
-
-      <ProgressMediaGrid
-        items={pager.items}
-        allowDownload
-        workspaceId={projectWorkspaceId}
-        canDelete={isCreator}
-        canManageVisibility={canManageMediaVisibility}
-        onChanged={() => void pager.reload({ bypassCache: true })}
-      />
-
-      <MediaPaginationBar
-        page={page}
-        totalPages={pager.totalPages}
-        totalCount={pager.totalCount}
-        busy={pager.loading}
-        onPageChange={(next) =>
-          replaceParams({ page: next <= 1 ? null : String(next) })
-        }
-      />
 
       {!projects.length ? (
         <p style={{ color: "var(--site-text-secondary)" }}>
           No projects yet. Create a project first.
         </p>
+      ) : null}
+
+      {canUploadMedia && projectId && projectWorkspaceId ? (
+        <MediaLibraryUploadDialog
+          open={uploadOpen}
+          projectId={projectId}
+          workspaceId={projectWorkspaceId}
+          onClose={() => setUploadOpen(false)}
+          onUploaded={() => onMediaChanged()}
+        />
       ) : null}
     </div>
   );

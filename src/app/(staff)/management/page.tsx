@@ -11,6 +11,7 @@ import { useAuth } from "@/lib/auth-context";
 import { canAccessAccountManagement } from "@/lib/account-management";
 import { CreateAccountTab } from "@/components/accounts/create-account-tab";
 import { AccountListTab } from "@/components/accounts/account-list-tab";
+import { Tab, Tabs } from "@/components/ui";
 
 type TabId = "create" | "list";
 
@@ -39,25 +40,14 @@ export default function ManagementPage() {
         description="Create staff and admin accounts, allocate project access, and review managed users. Only the designated account manager can use this module."
       />
 
-      <div
-        style={{
-          display: "flex",
-          gap: 8,
-          marginBottom: 20,
-          flexWrap: "wrap",
-        }}
-      >
-        <TabButton
-          active={tab === "create"}
-          onClick={() => setTab("create")}
-          label="Create New"
-        />
-        <TabButton
-          active={tab === "list"}
-          onClick={() => setTab("list")}
-          label="Account List"
-        />
-      </div>
+      <Tabs>
+        <Tab active={tab === "create"} onClick={() => setTab("create")}>
+          Create New
+        </Tab>
+        <Tab active={tab === "list"} onClick={() => setTab("list")}>
+          Account List
+        </Tab>
+      </Tabs>
 
       <SiteSection
         title={tab === "create" ? "Create New" : "Account List"}
@@ -79,36 +69,5 @@ export default function ManagementPage() {
         )}
       </SiteSection>
     </div>
-  );
-}
-
-function TabButton({
-  active,
-  onClick,
-  label,
-}: {
-  active: boolean;
-  onClick: () => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      style={{
-        padding: "8px 14px",
-        borderRadius: 999,
-        border: active
-          ? "1px solid var(--site-text)"
-          : "1px solid var(--site-border)",
-        background: active ? "var(--site-text)" : "transparent",
-        color: active ? "var(--site-surface, #fff)" : "var(--site-text)",
-        fontWeight: 650,
-        fontSize: 13,
-        cursor: "pointer",
-      }}
-    >
-      {label}
-    </button>
   );
 }

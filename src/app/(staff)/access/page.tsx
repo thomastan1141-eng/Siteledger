@@ -3,14 +3,18 @@
 import { FormEvent, useEffect, useId, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
-  SiteButton,
   SiteField,
   SiteInput,
-  SitePageHeader,
-  SiteSection,
-  SiteSelect,
   SiteSpinner,
 } from "@/components/progress/primitives";
+import {
+  Accordion,
+  AccordionItem,
+  Button,
+  Modal,
+  PageHeader,
+  Select,
+} from "@/components/ui";
 import { useAuth } from "@/lib/auth-context";
 import { fetchMyProjects, type MyProject } from "@/lib/services/projects";
 import {
@@ -30,9 +34,11 @@ import type {
 import { getProjectDisplayTitle } from "@/lib/utils";
 import { generateTemporaryPassword } from "@/lib/session";
 
-// New shares are limited to the three current presets — CUSTOM stays
-// readable for historical records only, never selectable here.
-const SHARE_PRESETS: ColleaguePreset[] = ["VIEW_ONLY", "UPDATE_PROGRESS", "EDITOR"];
+const SHARE_PRESETS: ColleaguePreset[] = [
+  "VIEW_ONLY",
+  "UPDATE_PROGRESS",
+  "EDITOR",
+];
 
 type FormState = {
   inviteType: InviteType;
@@ -56,31 +62,114 @@ function emptyForm(projectId = ""): FormState {
   };
 }
 
+type GroupedAccessUser = {
+  uid: string;
+  displayName: string | null;
+  email: string;
+  isClient: boolean;
+  memberships: WorkspaceMemberSummary[];
+};
+
+function groupMembersByUid(
+  members: WorkspaceMemberSummary[],
+  isClient: boolean,
+): GroupedAccessUser[] {
+  const map = new Map<string, GroupedAccessUser>();
+  for (const m of members) {
+    let group = map.get(m.uid);
+    if (!group) {
+      group = {
+        uid: m.uid,
+        displayName: m.displayName,
+        email: m.email,
+        isClient,
+        memberships: [],
+      };
+      map.set(m.uid, group);
+    }
+    group.memberships.push(m);
+    if (!group.displayName && m.displayName) group.displayName = m.displayName;
+  }
+  return [...map.values()].sort((a, b) =>
+    (a.displayName || a.email).localeCompare(b.displayName || b.email),
+  );
+}
+
+function permissionLabel(preset: string | null): string {
+  if (!preset || preset === "CLIENT") return "Client (view-only)";
+  if (preset === "VIEW_ONLY" || preset === "VIEWER") return "Viewer";
+  if (preset === "UPDATE_PROGRESS") return "Update progress";
+  if (preset === "EDITOR") return "Editor";
+  if (preset === "CUSTOM") return "Custom";
+  return preset;
+}
+
+function Chevron({ open }: { open?: boolean }) {
+  return (
+    <span
+      aria-hidden
+      style={{
+        display: "inline-block",
+        marginRight: 6,
+        transform: open ? "rotate(90deg)" : "rotate(0deg)",
+        transition: "transform 0.15s ease",
+      }}
+    >
+      ▶
+    </span>
+  );
+}
+
 export default function ProjectAccessPage() {
   const { profile } = useAuth();
   const searchParams = useSearchParams();
   const formKey = useId();
   const [formInstance, setFormInstance] = useState(0);
-  // Access management lists only Projects created by the current USER.
   const [projects, setProjects] = useState<MyProject[]>([]);
   const [members, setMembers] = useState<WorkspaceMemberSummary[]>([]);
   const [pendingInvitations, setPendingInvitations] = useState<
     PendingInvitationSummary[]
   >([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [assignBusy, setAssignBusy] = useState(false);
   const [rowBusyId, setRowBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [assignUser, setAssignUser] = useState<GroupedAccessUser | null>(null);
+  const [assignProjectId, setAssignProjectId] = useState("");
+  const [assignPreset, setAssignPreset] = useState<ColleaguePreset>("VIEW_ONLY");
+  const [clientsSectionOpen, setClientsSectionOpen] = useState(false);
+  const [colleaguesSectionOpen, setColleaguesSectionOpen] = useState(false);
+  const [expandedUserKeys, setExpandedUserKeys] = useState<
+    Record<string, boolean>
+  >({});
+
   const initialProjectId = searchParams.get("projectId") || "";
   const [form, setForm] = useState<FormState>(() =>
     emptyForm(initialProjectId),
   );
 
-  const filteredMembers = useMemo(() => {
-    if (!form.projectId) return members;
-    return members.filter((m) => m.projectId === form.projectId);
-  }, [members, form.projectId]);
+  const clients = useMemo(
+    () =>
+      groupMembersByUid(
+        members.filter((m) => m.memberType === "CLIENT"),
+        true,
+      ),
+    [members],
+  );
+
+  const colleagues = useMemo(
+    () =>
+      groupMembersByUid(
+        members.filter(
+          (m) => m.memberType === "COLLEAGUE" || m.memberType === "COMPANY_MEMBER",
+        ),
+        false,
+      ),
+    [members],
+  );
 
   async function reload() {
     const [projectList, invites] = await Promise.all([
@@ -126,7 +215,41 @@ export default function ProjectAccessPage() {
     setFormInstance((n) => n + 1);
   }
 
-  async function onSubmit(e: FormEvent) {
+  function workspaceIdForProject(projectId: string) {
+    const project = projects.find((p) => p.id === projectId);
+    return project?.workspaceId || project?.companyId || "";
+  }
+
+  function projectsAvailableForUser(user: GroupedAccessUser) {
+    const assigned = new Set(user.memberships.map((m) => m.projectId));
+    return projects.filter((p) => !assigned.has(p.id));
+  }
+
+  function toggleUserExpanded(sectionKey: string, uid: string) {
+    const key = `${sectionKey}|${uid}`;
+    setExpandedUserKeys((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
+
+  function userExpanded(sectionKey: string, uid: string) {
+    return expandedUserKeys[`${sectionKey}|${uid}`] === true;
+  }
+
+  function openAssignModal(user: GroupedAccessUser) {
+    const available = projectsAvailableForUser(user);
+    setAssignUser(user);
+    setAssignProjectId(available[0]?.id || "");
+    setAssignPreset("VIEW_ONLY");
+    setError("");
+    setSuccess("");
+  }
+
+  function closeAssignModal() {
+    if (assignBusy) return;
+    setAssignUser(null);
+    setAssignProjectId("");
+  }
+
+  async function onShareSubmit(e: FormEvent) {
     e.preventDefault();
     setError("");
     setSuccess("");
@@ -152,7 +275,7 @@ export default function ProjectAccessPage() {
       setError("Enter a temporary password of at least 6 characters for the client.");
       return;
     }
-    setBusy(true);
+    setShareBusy(true);
     try {
       const result = await shareProjectAccess({
         workspaceId: projectWorkspaceId,
@@ -182,13 +305,51 @@ export default function ProjectAccessPage() {
           : "We could not share this project. Please try again.",
       );
     } finally {
-      setBusy(false);
+      setShareBusy(false);
     }
   }
 
-  function workspaceIdForProject(projectId: string) {
-    const project = projects.find((p) => p.id === projectId);
-    return project?.workspaceId || project?.companyId || "";
+  async function onAssignSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!assignUser || !assignProjectId) {
+      setError("Select a project to assign.");
+      return;
+    }
+    const project = projects.find((p) => p.id === assignProjectId);
+    const projectWorkspaceId = project?.workspaceId || project?.companyId || "";
+    if (!projectWorkspaceId) {
+      setError("Workspace is not ready yet. Refresh the page and try again.");
+      return;
+    }
+    setAssignBusy(true);
+    setError("");
+    setSuccess("");
+    try {
+      const result = await shareProjectAccess({
+        workspaceId: projectWorkspaceId,
+        projectId: assignProjectId,
+        inviteType: assignUser.isClient ? "CLIENT" : "COLLEAGUE",
+        email: assignUser.email,
+        displayName: assignUser.displayName || undefined,
+        colleaguePreset: assignUser.isClient ? undefined : assignPreset,
+      });
+      const projectTitle = getProjectDisplayTitle(project) || "Project";
+      setSuccess(
+        result.alreadyShared
+          ? `${assignUser.email} already has access to ${projectTitle}.`
+          : `Assigned ${projectTitle} to ${assignUser.displayName || assignUser.email}.`,
+      );
+      closeAssignModal();
+      await reload();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "We could not assign this project. Please try again.",
+      );
+    } finally {
+      setAssignBusy(false);
+    }
   }
 
   async function onRevokeInvitation(invite: PendingInvitationSummary) {
@@ -232,42 +393,171 @@ export default function ProjectAccessPage() {
     }
   }
 
-  const clients = filteredMembers.filter((m) => m.memberType === "CLIENT");
-  const colleagues = filteredMembers.filter(
-    (m) => m.memberType === "COLLEAGUE" || m.memberType === "COMPANY_MEMBER",
-  );
   return (
     <div>
-      <SitePageHeader
+      <PageHeader
         kicker="ACCESS CONTROL"
         title="Project Access"
-        description="Share a project with a colleague’s existing account, or create a client login with a temporary password they must change on first sign-in."
+        description="Share projects with colleagues’ existing accounts, or create client logins with a temporary password they must change on first sign-in."
+        action={
+          projects.length ? (
+            <Button variant="accent" onClick={() => setShareModalOpen(true)}>
+              + Share Access
+            </Button>
+          ) : null
+        }
       />
 
+      {success && !shareModalOpen && !assignUser ? (
+        <p
+          style={{
+            margin: "0 0 16px",
+            fontSize: 14,
+            color: "var(--sl-text-secondary)",
+          }}
+        >
+          {success}
+        </p>
+      ) : null}
+
       {!projects.length ? (
-        <section className="site-section" style={{ maxWidth: 560 }}>
-          <h2 className="site-section-title">Create a project first</h2>
-          <p className="site-section-desc">
+        <section
+          className="sl-accordion-item"
+          style={{ padding: 16, maxWidth: 480 }}
+        >
+          <h2 style={{ margin: "0 0 8px", fontSize: 16, fontWeight: 650 }}>
+            Create a project first
+          </h2>
+          <p
+            style={{
+              margin: "0 0 14px",
+              fontSize: 14,
+              color: "var(--sl-text-secondary)",
+            }}
+          >
             Sharing must be attached to a project.
           </p>
-          <SiteButton href="/projects/new" variant="accent">
+          <Button href="/projects/new" variant="accent">
             Create project
-          </SiteButton>
+          </Button>
         </section>
       ) : (
+        <div
+          style={{
+            display: "grid",
+            gap: 12,
+            gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))",
+            alignItems: "start",
+          }}
+        >
+          <AccessUserSection
+            sectionKey="clients"
+            label="Clients"
+            users={clients}
+            sectionOpen={clientsSectionOpen}
+            onSectionToggle={() => setClientsSectionOpen((v) => !v)}
+            showPasswordStatus
+            rowBusyId={rowBusyId}
+            userExpanded={userExpanded}
+            onUserToggle={toggleUserExpanded}
+            onAssign={(user) => openAssignModal(user)}
+            onRevoke={onRevokeMember}
+          />
+          <AccessUserSection
+            sectionKey="colleagues"
+            label="Colleagues"
+            users={colleagues}
+            sectionOpen={colleaguesSectionOpen}
+            onSectionToggle={() => setColleaguesSectionOpen((v) => !v)}
+            rowBusyId={rowBusyId}
+            userExpanded={userExpanded}
+            onUserToggle={toggleUserExpanded}
+            onAssign={(user) => openAssignModal(user)}
+            onRevoke={onRevokeMember}
+          />
+        </div>
+      )}
+
+      {pendingInvitations.length ? (
+        <section style={{ marginTop: 28 }}>
+          <h2 style={{ margin: "0 0 6px", fontSize: 16, fontWeight: 650 }}>
+            Legacy pending invitations
+          </h2>
+          <p
+            style={{
+              margin: "0 0 12px",
+              fontSize: 13,
+              color: "var(--sl-text-secondary)",
+            }}
+          >
+            Old invitation links no longer grant access. Revoke them to clean up.
+          </p>
+          <Accordion>
+            {pendingInvitations.map((invite) => (
+              <div
+                key={invite.id}
+                className="sl-accordion-item"
+                style={{ marginBottom: 8 }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 12,
+                    padding: "12px 14px",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 650 }}>
+                      {invite.displayName || invite.email}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        color: "var(--sl-text-secondary)",
+                      }}
+                    >
+                      {invite.email}
+                      <br />
+                      {invite.inviteType === "CLIENT" ? "Client" : "Colleague"}
+                      {invite.colleaguePreset
+                        ? ` · ${invite.colleaguePreset}`
+                        : ""}{" "}
+                      · {invite.projectTitle}
+                    </div>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    disabled={rowBusyId === invite.id}
+                    onClick={() => void onRevokeInvitation(invite)}
+                  >
+                    {rowBusyId === invite.id ? "Revoking…" : "Revoke"}
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </Accordion>
+        </section>
+      ) : null}
+
+      <Modal
+        open={shareModalOpen}
+        title="Share access"
+        onClose={() => {
+          if (shareBusy) return;
+          setShareModalOpen(false);
+          setError("");
+        }}
+      >
         <form
           key={`${formKey}-${formInstance}`}
           autoComplete="off"
-          onSubmit={onSubmit}
-          style={{
-            display: "grid",
-            gap: 14,
-            gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-            maxWidth: 720,
-            marginBottom: 40,
-          }}
+          onSubmit={onShareSubmit}
+          style={{ display: "grid", gap: 12 }}
         >
-          <div style={{ gridColumn: "1 / -1", display: "flex", gap: 10 }}>
+          <div style={{ display: "flex", gap: 8 }}>
             <button
               type="button"
               className="site-choice"
@@ -277,7 +567,7 @@ export default function ProjectAccessPage() {
             >
               <div>
                 <strong>Client</strong>
-                <span>Share with a homeowner for this project only.</span>
+                <span>New login with a temporary password.</span>
               </div>
             </button>
             <button
@@ -289,7 +579,7 @@ export default function ProjectAccessPage() {
             >
               <div>
                 <strong>Colleague</strong>
-                <span>Share with a teammate for this project only.</span>
+                <span>Existing SiteLedger account.</span>
               </div>
             </button>
           </div>
@@ -303,7 +593,9 @@ export default function ProjectAccessPage() {
             />
           </SiteField>
           <SiteField
-            label={form.inviteType === "CLIENT" ? "Client email" : "Registered email"}
+            label={
+              form.inviteType === "CLIENT" ? "Client email" : "Registered email"
+            }
           >
             <SiteInput
               type="email"
@@ -329,7 +621,7 @@ export default function ProjectAccessPage() {
                   style={{ flex: 1 }}
                   placeholder="At least 6 characters"
                 />
-                <SiteButton
+                <Button
                   type="button"
                   variant="ghost"
                   onClick={() =>
@@ -337,41 +629,130 @@ export default function ProjectAccessPage() {
                   }
                 >
                   Generate
-                </SiteButton>
+                </Button>
               </div>
             </SiteField>
           ) : null}
 
-          <div style={{ gridColumn: "1 / -1" }}>
-            <SiteField label="Assign to project *">
-              <SiteSelect
-                name="projectId"
-                autoComplete="off"
-                value={form.projectId}
-                onChange={(e) => set("projectId", e.target.value)}
-                required
-              >
-                <option value="" disabled>
-                  Select a project
+          <SiteField label="Assign to project *">
+            <Select
+              name="projectId"
+              autoComplete="off"
+              value={form.projectId}
+              onChange={(e) => set("projectId", e.target.value)}
+              required
+            >
+              <option value="" disabled>
+                Select a project
+              </option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {getProjectDisplayTitle(p)}
                 </option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {getProjectDisplayTitle(p)}
-                  </option>
-                ))}
-              </SiteSelect>
-            </SiteField>
-          </div>
+              ))}
+            </Select>
+          </SiteField>
 
           {form.inviteType === "COLLEAGUE" ? (
-            <div style={{ gridColumn: "1 / -1" }}>
+            <SiteField label="Access level">
+              <Select
+                name="colleaguePreset"
+                autoComplete="off"
+                value={form.colleaguePreset}
+                onChange={(e) =>
+                  onPresetChange(e.target.value as ColleaguePreset)
+                }
+              >
+                {SHARE_PRESETS.map((preset) => (
+                  <option key={preset} value={preset}>
+                    {preset === "VIEW_ONLY"
+                      ? "Viewer"
+                      : preset === "UPDATE_PROGRESS"
+                        ? "Update progress"
+                        : "Editor"}
+                  </option>
+                ))}
+              </Select>
+            </SiteField>
+          ) : null}
+
+          {error && shareModalOpen ? (
+            <p style={{ margin: 0, color: "var(--sl-danger, var(--site-danger))" }}>
+              {error}
+            </p>
+          ) : null}
+          {success && shareModalOpen ? (
+            <p style={{ margin: 0, color: "var(--sl-text-secondary)" }}>
+              {success}
+            </p>
+          ) : null}
+          <div className="sl-modal-actions">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={shareBusy}
+              onClick={() => setShareModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="accent" disabled={shareBusy}>
+              {shareBusy ? "Sharing…" : "Share"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={assignUser !== null}
+        title="Assign project"
+        onClose={closeAssignModal}
+      >
+        {assignUser ? (
+          <form onSubmit={onAssignSubmit} style={{ display: "grid", gap: 12 }}>
+            <SiteField label="Name">
+              <SiteInput
+                readOnly
+                value={assignUser.displayName || assignUser.email}
+              />
+            </SiteField>
+            <SiteField label="Email">
+              <SiteInput readOnly value={assignUser.email} />
+            </SiteField>
+            <SiteField label="Project">
+              <Select
+                value={assignProjectId}
+                onChange={(e) => setAssignProjectId(e.target.value)}
+                required
+                disabled={!projectsAvailableForUser(assignUser).length}
+              >
+                {!projectsAvailableForUser(assignUser).length ? (
+                  <option value="">No projects available</option>
+                ) : (
+                  projectsAvailableForUser(assignUser).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {getProjectDisplayTitle(p)}
+                    </option>
+                  ))
+                )}
+              </Select>
+            </SiteField>
+            {assignUser.isClient ? (
+              <p
+                style={{
+                  margin: 0,
+                  fontSize: 13,
+                  color: "var(--sl-text-secondary)",
+                }}
+              >
+                Client access uses the standard view-only journey and media
+                permissions for this project.
+              </p>
+            ) : (
               <SiteField label="Access level">
-                <SiteSelect
-                  name="colleaguePreset"
-                  autoComplete="off"
-                  value={form.colleaguePreset}
+                <Select
+                  value={assignPreset}
                   onChange={(e) =>
-                    onPresetChange(e.target.value as ColleaguePreset)
+                    setAssignPreset(e.target.value as ColleaguePreset)
                   }
                 >
                   {SHARE_PRESETS.map((preset) => (
@@ -383,165 +764,220 @@ export default function ProjectAccessPage() {
                           : "Editor"}
                     </option>
                   ))}
-                </SiteSelect>
+                </Select>
               </SiteField>
-            </div>
-          ) : null}
-
-          {error ? (
-            <p style={{ gridColumn: "1 / -1", color: "var(--site-danger)" }}>
-              {error}
-            </p>
-          ) : null}
-          {success ? (
-            <p style={{ gridColumn: "1 / -1", color: "var(--site-text-secondary)" }}>
-              {success}
-            </p>
-          ) : null}
-          <div style={{ gridColumn: "1 / -1" }}>
-            <SiteButton
-              type="submit"
-              variant="accent"
-              disabled={busy}
-              style={{ width: "100%", maxWidth: 280 }}
-            >
-              {busy ? "Sharing…" : "Share"}
-            </SiteButton>
-          </div>
-        </form>
-      )}
-
-      <MemberList
-        title="Clients"
-        emptyLabel="No clients shared yet."
-        members={clients}
-        busyId={rowBusyId}
-        onRevoke={onRevokeMember}
-        showPasswordStatus
-      />
-      <MemberList
-        title="Colleagues"
-        emptyLabel="No colleagues shared yet."
-        members={colleagues}
-        busyId={rowBusyId}
-        onRevoke={onRevokeMember}
-      />
-
-      {pendingInvitations.length ? (
-        <SiteSection
-          title="Legacy pending invitations"
-          description="Old invitation links no longer grant access. Revoke them to clean up."
-        >
-          {pendingInvitations.map((invite) => (
-            <div
-              key={invite.id}
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                gap: 12,
-                padding: "14px 0",
-                borderBottom: "1px solid var(--site-border)",
-                flexWrap: "wrap",
-              }}
-            >
-              <div>
-                <div style={{ fontWeight: 650 }}>
-                  {invite.displayName || invite.email}
-                </div>
-                <div style={{ fontSize: 13, color: "var(--site-text-secondary)" }}>
-                  {invite.email}
-                  <br />
-                  {invite.inviteType === "CLIENT" ? "Client" : "Colleague"}
-                  {invite.colleaguePreset ? ` · ${invite.colleaguePreset}` : ""} ·{" "}
-                  {invite.projectTitle}
-                </div>
-              </div>
-              <SiteButton
+            )}
+            {error && assignUser ? (
+              <p style={{ margin: 0, color: "var(--sl-danger, var(--site-danger))" }}>
+                {error}
+              </p>
+            ) : null}
+            <div className="sl-modal-actions">
+              <Button
                 type="button"
                 variant="ghost"
-                disabled={rowBusyId === invite.id}
-                onClick={() => void onRevokeInvitation(invite)}
+                disabled={assignBusy}
+                onClick={closeAssignModal}
               >
-                {rowBusyId === invite.id ? "Revoking…" : "Revoke"}
-              </SiteButton>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant="accent"
+                disabled={
+                  assignBusy || !projectsAvailableForUser(assignUser).length
+                }
+              >
+                {assignBusy ? "Assigning…" : "Assign project"}
+              </Button>
             </div>
-          ))}
-        </SiteSection>
-      ) : null}
+          </form>
+        ) : null}
+      </Modal>
     </div>
   );
 }
 
-function MemberList({
-  title,
-  emptyLabel,
-  members,
-  busyId,
-  onRevoke,
+function AccessUserSection({
+  sectionKey,
+  label,
+  users,
+  sectionOpen,
+  onSectionToggle,
   showPasswordStatus = false,
+  rowBusyId,
+  userExpanded,
+  onUserToggle,
+  onAssign,
+  onRevoke,
 }: {
-  title: string;
-  emptyLabel: string;
-  members: WorkspaceMemberSummary[];
-  busyId: string | null;
-  onRevoke: (member: WorkspaceMemberSummary) => Promise<void>;
+  sectionKey: string;
+  label: string;
+  users: GroupedAccessUser[];
+  sectionOpen: boolean;
+  onSectionToggle: () => void;
   showPasswordStatus?: boolean;
+  rowBusyId: string | null;
+  userExpanded: (sectionKey: string, uid: string) => boolean;
+  onUserToggle: (sectionKey: string, uid: string) => void;
+  onAssign: (user: GroupedAccessUser) => void;
+  onRevoke: (member: WorkspaceMemberSummary) => Promise<void>;
 }) {
   return (
-    <section className="site-section">
-      <h2 className="site-section-title">{title}</h2>
-      {members.map((member) => {
-        const rowKey = member.uid + member.projectId;
-        return (
-          <div
-            key={rowKey}
+    <Accordion className="sl-access-section">
+      <AccordionItem
+        open={sectionOpen}
+        onToggle={onSectionToggle}
+        title={
+          <span>
+            <Chevron open={sectionOpen} />
+            {label} ({users.length})
+          </span>
+        }
+      >
+        {!users.length ? (
+          <p
             style={{
-              display: "flex",
-              justifyContent: "space-between",
-              gap: 12,
-              padding: "14px 0",
-              borderBottom: "1px solid var(--site-border)",
-              flexWrap: "wrap",
+              margin: 0,
+              fontSize: 13,
+              color: "var(--sl-text-secondary)",
             }}
           >
-            <div>
-              <div style={{ fontWeight: 650 }}>
-                {member.displayName || member.email}
-              </div>
-              <div style={{ fontSize: 13, color: "var(--site-text-secondary)" }}>
-                {member.email}
-                <br />
-                Project: {member.projectTitle}
-                {member.permissionPreset ? ` · ${member.permissionPreset}` : ""}
-                <br />
-                Access status: {member.status === "ACTIVE" ? "Active" : member.status}
-                {showPasswordStatus ? (
-                  <>
-                    <br />
-                    Temporary password:{" "}
-                    {member.mustChangePassword
-                      ? "Pending first login change"
-                      : "Updated by client"}
-                  </>
-                ) : null}
-              </div>
-            </div>
-            <SiteButton
-              type="button"
-              variant="ghost"
-              disabled={busyId === rowKey}
-              onClick={() => void onRevoke(member)}
-            >
-              {busyId === rowKey ? "Removing…" : "Remove access"}
-            </SiteButton>
-          </div>
-        );
-      })}
-      {!members.length ? (
-        <p style={{ color: "var(--site-text-secondary)", fontSize: 14 }}>
-          {emptyLabel}
-        </p>
-      ) : null}
-    </section>
+            No {label.toLowerCase()} shared yet.
+          </p>
+        ) : (
+          <Accordion>
+            {users.map((user) => {
+              const open = userExpanded(sectionKey, user.uid);
+              const projectCount = user.memberships.length;
+              return (
+                <AccordionItem
+                  key={user.uid}
+                  open={open}
+                  onToggle={() => onUserToggle(sectionKey, user.uid)}
+                  title={
+                    <span>
+                      <Chevron open={open} />
+                      <span style={{ fontWeight: 700 }}>
+                        {user.displayName || user.email}
+                      </span>
+                      <span
+                        style={{
+                          display: "block",
+                          fontSize: 12,
+                          fontWeight: 400,
+                          color: "var(--sl-text-secondary)",
+                          marginTop: 2,
+                        }}
+                      >
+                        {user.email}
+                      </span>
+                    </span>
+                  }
+                  meta={
+                    <span
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        flexShrink: 0,
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => e.stopPropagation()}
+                    >
+                      <span
+                        style={{
+                          fontSize: 12,
+                          color: "var(--sl-text-secondary)",
+                          fontWeight: 500,
+                        }}
+                      >
+                        {projectCount} project{projectCount === 1 ? "" : "s"}
+                      </span>
+                      <Button
+                        type="button"
+                        variant="soft"
+                        style={{ padding: "4px 10px", fontSize: 12 }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAssign(user);
+                        }}
+                      >
+                        + Add Project
+                      </Button>
+                    </span>
+                  }
+                >
+                  <div style={{ display: "grid", gap: 6 }}>
+                    {[...user.memberships]
+                      .sort((a, b) =>
+                        a.projectTitle.localeCompare(b.projectTitle),
+                      )
+                      .map((member) => {
+                        const rowKey = member.uid + member.projectId;
+                        return (
+                          <div
+                            key={rowKey}
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              gap: 10,
+                              padding: "8px 10px",
+                              border: "1px solid var(--sl-border)",
+                              borderRadius: "var(--sl-radius-button)",
+                              background: "var(--sl-surface-muted, #fafaf9)",
+                              flexWrap: "wrap",
+                              alignItems: "center",
+                            }}
+                          >
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ fontSize: 14, fontWeight: 600 }}>
+                                {member.projectTitle}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: 12,
+                                  color: "var(--sl-text-secondary)",
+                                  marginTop: 2,
+                                }}
+                              >
+                                {permissionLabel(member.permissionPreset)}
+                                {" · "}
+                                {member.status === "ACTIVE"
+                                  ? "Active"
+                                  : member.status}
+                                {showPasswordStatus ? (
+                                  <>
+                                    {" · "}
+                                    Temp password:{" "}
+                                    {member.mustChangePassword
+                                      ? "Pending first login"
+                                      : "Updated by client"}
+                                  </>
+                                ) : null}
+                              </div>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              disabled={rowBusyId === rowKey}
+                              style={{ fontSize: 13 }}
+                              onClick={() => void onRevoke(member)}
+                            >
+                              {rowBusyId === rowKey
+                                ? "Removing…"
+                                : "Remove access"}
+                            </Button>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </AccordionItem>
+              );
+            })}
+          </Accordion>
+        )}
+      </AccordionItem>
+    </Accordion>
   );
 }

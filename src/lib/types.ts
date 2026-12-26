@@ -362,7 +362,13 @@ export interface DailyPlanWorkItem {
   isTemporary?: boolean;
 }
 
-/** Per-day site plan for monthly calendar (max 4 work items). */
+export interface DailyPlanCellFormat {
+  fillColor?: string | null;
+  textAlign?: "left" | "center" | "right";
+  fontSize?: number;
+}
+
+/** Per-day site plan for monthly calendar. */
 export interface DailyPlan {
   id: string;
   projectId: string;
@@ -370,6 +376,9 @@ export interface DailyPlan {
   /** yyyy-MM-dd in Asia/Singapore */
   date: string;
   items: DailyPlanWorkItem[];
+  /** Sanitized rich HTML for Excel-style calendar cells. */
+  contentHtml?: string | null;
+  cellFormat?: DailyPlanCellFormat;
   /** Client-visible when true or unset; explicitly false hides from Client.
    * Same backward-compatible model as Schedule. */
   clientVisible?: boolean;

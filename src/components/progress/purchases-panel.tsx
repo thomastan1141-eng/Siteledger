@@ -147,6 +147,16 @@ function summarizeLocations(locations: string[]) {
   };
 }
 
+/** Clicks on table controls must not open the product details modal. */
+function isPurchaseRowInteractiveTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false;
+  return Boolean(
+    target.closest(
+      "input, select, textarea, .site-purchase-more, .site-purchase-menu, .site-purchase-location-summary, .site-purchase-desc-summary, [data-purchase-row-ignore]",
+    ),
+  );
+}
+
 function resolveCoverPhoto(item: PurchaseItem): PurchasePhoto | null {
   if (!item.photos?.length) return null;
   return (
@@ -246,6 +256,7 @@ export function PurchasesPanel({
       includePrivateCost: canManageAllPurchases,
     });
     setItems(list);
+    return list;
   }
 
   useEffect(() => {
@@ -286,6 +297,11 @@ export function PurchasesPanel({
     [filtered, rate],
   );
   const showPrivateCost = canViewPrivatePurchaseCost(purchaseActor);
+
+  const galleryItem = useMemo(() => {
+    if (!gallery) return null;
+    return items.find((p) => p.id === gallery.id) ?? gallery;
+  }, [gallery, items]);
 
   function flash(state: SaveState) {
     setSaveHint(state);
@@ -579,14 +595,25 @@ export function PurchasesPanel({
 
           <div className="site-purchase-mobile">
             {filtered.map((item) => (
-              <article key={item.id} className="site-purchase-card">
-                <button
-                  type="button"
-                  className="site-purchase-card-photo"
-                  onClick={() => setGallery(item)}
-                >
+              <article
+                key={item.id}
+                className="site-purchase-card"
+                role="button"
+                tabIndex={0}
+                onClick={(e) => {
+                  if (isPurchaseRowInteractiveTarget(e.target)) return;
+                  setGallery(item);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setGallery(item);
+                  }
+                }}
+              >
+                <div className="site-purchase-card-photo">
                   <PurchaseCoverThumb item={item} />
-                </button>
+                </div>
                 <div className="site-purchase-card-body">
                   <strong>{item.itemName}</strong>
                   <div className="site-purchase-desc-preview">
@@ -636,7 +663,10 @@ export function PurchasesPanel({
                     <p className="site-purchase-card-action">{item.action}</p>
                   ) : null}
                   {canManageAllPurchases ? (
-                    <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                    <div
+                      style={{ display: "flex", gap: 8, marginTop: 8 }}
+                      data-purchase-row-ignore
+                    >
                       <button
                         type="button"
                         className="site-chip"
@@ -733,24 +763,20 @@ export function PurchasesPanel({
         />
       ) : null}
 
-      {gallery ? (
+      {galleryItem ? (
         <PurchaseGallery
-          item={gallery}
+          item={galleryItem}
           user={purchaseActor}
           canManage={canManageAllPurchases}
+          showPrivateCost={showPrivateCost}
           projectId={project.id}
           workspaceId={purchaseWs}
           rate={rate}
           onClose={() => setGallery(null)}
           onChanged={async () => {
-            await reload();
-            const next = (
-              await listPurchases(project.id, {
-                rmbToSgdRate: rate,
-                workspaceId: purchaseWs,
-                clientOnly: clientMode,
-              })
-            ).find((p) => p.id === gallery.id);
+            const openId = galleryItem.id;
+            const list = await reload();
+            const next = list.find((p) => p.id === openId);
             if (next) setGallery(next);
           }}
         />
@@ -1150,15 +1176,17 @@ function PurchaseRow({
   const hasCost = costTotals != null;
 
   return (
-    <tr>
+    <tr
+      className="site-purchase-row"
+      onClick={(e) => {
+        if (isPurchaseRowInteractiveTarget(e.target)) return;
+        onGallery();
+      }}
+    >
       <td>
-        <button
-          type="button"
-          className="site-purchase-thumb"
-          onClick={onGallery}
-        >
+        <div className="site-purchase-thumb" aria-hidden>
           <PurchaseCoverThumb item={item} />
-        </button>
+        </div>
       </td>
       <td>
         <strong className="site-purchase-item-name">{item.itemName}</strong>
@@ -2177,10 +2205,28 @@ function PurchaseFormSheet({
   );
 }
 
+function PurchaseDetailField({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={className ?? "site-purchase-detail-field"}>
+      <div className="site-purchase-detail-label">{label}</div>
+      <div className="site-purchase-detail-value">{children}</div>
+    </div>
+  );
+}
+
 function PurchaseGallery({
   item,
   user,
   canManage,
+  showPrivateCost,
   projectId,
   workspaceId,
   rate,
@@ -2190,6 +2236,7 @@ function PurchaseGallery({
   item: PurchaseItem;
   user?: PurchaseActor | null;
   canManage: boolean;
+  showPrivateCost: boolean;
   projectId: string;
   /** The selected Project's actual workspaceId — never the caller's
    *  defaultWorkspaceId, which would be wrong for a shared cross-workspace
@@ -2203,71 +2250,108 @@ function PurchaseGallery({
   const [index, setIndex] = useState(0);
   const photos = item.photos;
   const fileRef = useRef<HTMLInputElement>(null);
+  const isSgd = item.currency === "SGD";
+  const live = calcPurchaseTotals({
+    currency: item.currency,
+    quantity: item.quantity,
+    unitPriceRMB: item.unitPriceRMB,
+    unitPriceSGD: item.unitPriceSGD,
+    rmbToSgdRate: rate,
+  });
+  const costTotals = showPrivateCost
+    ? resolvePurchaseCostTotals(item, rate)
+    : null;
+  const specs = item.lightingSpecifications;
+  const locationText = item.locations.length
+    ? item.locations.join(" / ")
+    : "—";
+  const descriptionText = item.description.trim() || "—";
+
+  useEffect(() => {
+    setIndex(0);
+  }, [item.id]);
+
+  useEffect(() => {
+    if (index >= photos.length && photos.length) {
+      setIndex(Math.max(0, photos.length - 1));
+    }
+  }, [photos.length, index]);
 
   return (
     <div className="site-sheet-backdrop" onClick={onClose}>
       <div
-        className="site-sheet site-sheet-wide"
+        className="site-sheet site-sheet-purchase-detail"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="site-sheet-head">
-          <div>
-            <div className="site-page-kicker">Photos</div>
-            <h3>{item.itemName}</h3>
-          </div>
-          <SiteButton type="button" variant="ghost" onClick={onClose}>
-            Close
+        <div className="site-sheet-head site-purchase-detail-head">
+          <h3 className="site-purchase-detail-title">{item.itemName}</h3>
+          <SiteButton
+            type="button"
+            variant="ghost"
+            onClick={onClose}
+            aria-label="Close"
+          >
+            <X size={18} /> Close
           </SiteButton>
         </div>
-        <div className="site-sheet-body">
-          {photos.length ? (
-            <>
-              {photos[index]?.storagePath &&
-              photos[index].storagePath !== "demo" ? (
-                <SecureStorageImage
-                  storagePath={photos[index].storagePath}
-                  fallbackUrl={photos[index].url}
-                  variant="original"
-                  alt=""
-                  className="site-purchase-gallery-main"
-                />
-              ) : (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={photos[index]?.url}
-                  alt=""
-                  className="site-purchase-gallery-main"
-                />
-              )}
-              <div className="site-purchase-gallery-thumbs">
-                {photos.map((p, i) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    data-active={i === index}
-                    onClick={() => setIndex(i)}
-                  >
-                    {p.storagePath && p.storagePath !== "demo" ? (
-                      <SecureStorageImage
-                        storagePath={p.storagePath}
-                        thumbnailPath={p.thumbnailPath}
-                        fallbackUrl={p.thumbnailUrl || p.url}
-                        variant="thumb"
-                        alt=""
-                      />
-                    ) : (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={p.url} alt="" />
-                    )}
-                  </button>
-                ))}
+        <div className="site-sheet-body site-purchase-detail-body">
+          <div className="site-purchase-detail-media">
+            {photos.length ? (
+              <>
+                <div className="site-purchase-detail-hero">
+                  {photos[index]?.storagePath &&
+                  photos[index].storagePath !== "demo" ? (
+                    <SecureStorageImage
+                      storagePath={photos[index].storagePath}
+                      fallbackUrl={photos[index].url}
+                      variant="original"
+                      alt=""
+                      className="site-purchase-gallery-main"
+                    />
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={photos[index]?.url}
+                      alt=""
+                      className="site-purchase-gallery-main"
+                    />
+                  )}
+                </div>
+                <div className="site-purchase-gallery-thumbs">
+                  {photos.map((p, i) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      data-active={i === index}
+                      onClick={() => setIndex(i)}
+                    >
+                      {p.storagePath && p.storagePath !== "demo" ? (
+                        <SecureStorageImage
+                          storagePath={p.storagePath}
+                          thumbnailPath={p.thumbnailPath}
+                          fallbackUrl={p.thumbnailUrl || p.url}
+                          variant="thumb"
+                          alt=""
+                        />
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={p.url} alt="" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <div className="site-purchase-detail-hero site-purchase-detail-hero--empty">
+                <p className="site-3d-empty">No photos yet.</p>
               </div>
-            </>
-          ) : (
-            <p className="site-3d-empty">No photos yet.</p>
-          )}
+            )}
+          </div>
           {canEdit && user ? (
-            <div className="site-purchase-gallery-actions">
+            <div
+              className="site-purchase-gallery-actions"
+              data-purchase-row-ignore
+            >
               <input
                 ref={fileRef}
                 type="file"
@@ -2385,6 +2469,101 @@ function PurchaseGallery({
               ) : null}
             </div>
           ) : null}
+
+          <div className="site-purchase-detail-info">
+            <div className="site-purchase-detail-grid site-purchase-detail-row-desc">
+              <PurchaseDetailField label="Description" className="site-purchase-detail-field site-purchase-detail-field--wide">
+                <span className="site-purchase-detail-wrap">{descriptionText}</span>
+              </PurchaseDetailField>
+              <PurchaseDetailField label="Location" className="site-purchase-detail-field site-purchase-detail-field--wide">
+                <span className="site-purchase-detail-wrap">{locationText}</span>
+              </PurchaseDetailField>
+            </div>
+
+            <div className="site-purchase-detail-grid site-purchase-detail-row-specs">
+              {item.category === "LIGHTING" ? (
+                <>
+                  <PurchaseDetailField label="Watt">
+                    {(specs?.watt || "").trim() || "—"}
+                  </PurchaseDetailField>
+                  <PurchaseDetailField label="Fitting colour">
+                    {(specs?.fittingColour || "").trim() || "—"}
+                  </PurchaseDetailField>
+                  <PurchaseDetailField label="Colour temperature">
+                    {(specs?.colourTemperature || "").trim() || "—"}
+                  </PurchaseDetailField>
+                  <PurchaseDetailField label="Cut-out size">
+                    {(specs?.cutOutSize || "").trim() || "—"}
+                  </PurchaseDetailField>
+                </>
+              ) : (
+                <>
+                  <PurchaseDetailField label="Specifications" className="site-purchase-detail-field site-purchase-detail-field--span">
+                    <span className="site-purchase-muted">
+                      No additional specifications for{" "}
+                      {PURCHASE_CATEGORY_LABELS[item.category].toLowerCase()}.
+                    </span>
+                  </PurchaseDetailField>
+                </>
+              )}
+            </div>
+
+            <div className="site-purchase-detail-grid site-purchase-detail-row-meta">
+              <PurchaseDetailField label="Purchased by">
+                {PURCHASE_RESPONSIBILITY_LABELS[item.purchaseResponsibility]}
+              </PurchaseDetailField>
+              <PurchaseDetailField label="Quantity">
+                {item.quantity}
+              </PurchaseDetailField>
+              <PurchaseDetailField label="Unit price">
+                {isSgd
+                  ? formatSgd(item.unitPriceSGD)
+                  : formatRmb(item.unitPriceRMB)}
+                {item.currency === "SGD" ? (
+                  <span className="site-purchase-muted">
+                    {" "}
+                    ({PURCHASE_CURRENCY_LABELS.SGD})
+                  </span>
+                ) : null}
+              </PurchaseDetailField>
+              <PurchaseDetailField label="Status">
+                <span
+                  className="site-purchase-status"
+                  data-status={item.purchaseStatus}
+                >
+                  {PURCHASE_STATUS_LABELS[item.purchaseStatus]}
+                </span>
+              </PurchaseDetailField>
+            </div>
+
+            <div
+              className={[
+                "site-purchase-detail-grid",
+                "site-purchase-detail-row-finance",
+                showPrivateCost ? "is-with-cost" : "",
+              ].join(" ")}
+            >
+              <PurchaseDetailField label="Total RMB">
+                {isSgd ? "—" : formatRmb(live.totalRMB)}
+              </PurchaseDetailField>
+              <PurchaseDetailField label="Total SGD">
+                {formatSgd(live.totalSGD)}
+              </PurchaseDetailField>
+              {showPrivateCost ? (
+                <>
+                  <PurchaseDetailField label="Unit cost">
+                    {costTotals ? formatRmb(item.unitCost as number) : "—"}
+                  </PurchaseDetailField>
+                  <PurchaseDetailField label="Total cost RMB">
+                    {costTotals ? formatRmb(costTotals.totalCostRmb) : "—"}
+                  </PurchaseDetailField>
+                  <PurchaseDetailField label="Total cost SGD">
+                    {costTotals ? formatSgd(costTotals.totalCostSgd) : "—"}
+                  </PurchaseDetailField>
+                </>
+              ) : null}
+            </div>
+          </div>
         </div>
       </div>
     </div>

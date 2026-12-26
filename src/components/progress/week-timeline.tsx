@@ -28,7 +28,9 @@ import type { Project, ScheduleItem } from "@/lib/types";
 import {
   dateKeyFromWeekEnd,
   dateKeyFromWeekIndex,
+  formatDate,
   getTimelineOrigin,
+  getTimelineWeekCount,
   weekIndexFromOrigin,
 } from "@/lib/utils";
 
@@ -49,19 +51,25 @@ type DragState = {
   originStart: number;
   originEnd: number;
   trackWidth: number;
+  weekCount: number;
+  maxWeekIndex: number;
   moved: boolean;
 };
 
 type Range = { start: number; end: number };
 
-function stageRange(origin: string, stage: ScheduleItem): Range {
+function stageRange(
+  origin: string,
+  stage: ScheduleItem,
+  weekCount: number,
+): Range {
   const start =
-    weekIndexFromOrigin(origin, stage.plannedStartDate) ??
-    weekIndexFromOrigin(origin, stage.actualStartDate) ??
+    weekIndexFromOrigin(origin, stage.plannedStartDate, weekCount) ??
+    weekIndexFromOrigin(origin, stage.actualStartDate, weekCount) ??
     0;
   const endRaw =
-    weekIndexFromOrigin(origin, stage.plannedEndDate) ??
-    weekIndexFromOrigin(origin, stage.actualEndDate) ??
+    weekIndexFromOrigin(origin, stage.plannedEndDate, weekCount) ??
+    weekIndexFromOrigin(origin, stage.actualEndDate, weekCount) ??
     start;
   return { start, end: Math.max(start, endRaw) };
 }
@@ -120,7 +128,22 @@ export function WeekTimeline({
     () => getTimelineOrigin(project, localStages),
     [project, localStages],
   );
-  const weeks = Array.from({ length: 12 }, (_, i) => i + 1);
+  const weekCount = useMemo(
+    () => getTimelineWeekCount(project, localStages),
+    [
+      project.startDate,
+      project.forecastCompletionDate,
+      project.contractCompletionDate,
+      localStages,
+      origin,
+      project,
+    ],
+  );
+  const maxWeekIndex = weekCount - 1;
+  const weekIndexes = useMemo(
+    () => Array.from({ length: weekCount }, (_, i) => i),
+    [weekCount],
+  );
 
   const refresh = useCallback(async () => {
     const next = await listSchedule(project.id, { workspaceId });
@@ -146,8 +169,8 @@ export function WeekTimeline({
         (name) => !used.has(name.toLowerCase()),
       );
       const name = preset || `Custom stage ${localStages.length + 1}`;
-      const plannedStartDate = dateKeyFromWeekIndex(origin, 0);
-      const plannedEndDate = dateKeyFromWeekEnd(origin, 0);
+      const plannedStartDate = dateKeyFromWeekIndex(origin, 0, weekCount);
+      const plannedEndDate = dateKeyFromWeekEnd(origin, 0, weekCount);
       const barColor =
         STAGE_BAR_COLORS[localStages.length % STAGE_BAR_COLORS.length].value;
       await createScheduleItem(
@@ -288,8 +311,8 @@ export function WeekTimeline({
   }
 
   async function persistRange(stageId: string, start: number, end: number) {
-    const plannedStartDate = dateKeyFromWeekIndex(origin, start);
-    const plannedEndDate = dateKeyFromWeekEnd(origin, end);
+    const plannedStartDate = dateKeyFromWeekIndex(origin, start, weekCount);
+    const plannedEndDate = dateKeyFromWeekEnd(origin, end, weekCount);
     setSavingId(stageId);
     try {
       await updateScheduleItem(
@@ -313,10 +336,18 @@ export function WeekTimeline({
     }
   }
 
-  function weekFromPointer(track: HTMLElement, clientX: number) {
+  function weekFromPointer(
+    track: HTMLElement,
+    clientX: number,
+    totalWeeks: number,
+    maxIndex: number,
+  ) {
     const rect = track.getBoundingClientRect();
     const x = Math.min(Math.max(clientX - rect.left, 0), rect.width - 0.001);
-    return Math.min(11, Math.max(0, Math.floor((x / rect.width) * 12)));
+    return Math.min(
+      maxIndex,
+      Math.max(0, Math.floor((x / rect.width) * totalWeeks)),
+    );
   }
 
   function onBarPointerDown(
@@ -331,7 +362,7 @@ export function WeekTimeline({
     if (!track) return;
     e.preventDefault();
     e.stopPropagation();
-    const { start, end } = stageRange(origin, stage);
+    const { start, end } = stageRange(origin, stage, weekCount);
     if (mode === "move") {
       setColorPickerId(null);
     }
@@ -343,6 +374,8 @@ export function WeekTimeline({
       originStart: start,
       originEnd: end,
       trackWidth: track.getBoundingClientRect().width || 1,
+      weekCount,
+      maxWeekIndex,
       moved: false,
     };
     setRangeFor(stage.id, { start, end });
@@ -360,7 +393,12 @@ export function WeekTimeline({
     const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
     if (dist > 5) drag.moved = true;
 
-    const week = weekFromPointer(track, e.clientX);
+    const week = weekFromPointer(
+      track,
+      e.clientX,
+      drag.weekCount,
+      drag.maxWeekIndex,
+    );
     let start = drag.originStart;
     let end = drag.originEnd;
 
@@ -370,7 +408,7 @@ export function WeekTimeline({
       end = Math.max(week, start);
     } else {
       const deltaWeeks = Math.round(
-        ((e.clientX - drag.startX) / drag.trackWidth) * 12,
+        ((e.clientX - drag.startX) / drag.trackWidth) * drag.weekCount,
       );
       const span = drag.originEnd - drag.originStart;
       start = drag.originStart + deltaWeeks;
@@ -379,12 +417,12 @@ export function WeekTimeline({
         end -= start;
         start = 0;
       }
-      if (end > 11) {
-        start -= end - 11;
-        end = 11;
+      if (end > drag.maxWeekIndex) {
+        start -= end - drag.maxWeekIndex;
+        end = drag.maxWeekIndex;
       }
       start = Math.max(0, start);
-      end = Math.min(11, end);
+      end = Math.min(drag.maxWeekIndex, end);
     }
 
     setRangeFor(drag.stageId, { start, end });
@@ -419,7 +457,11 @@ export function WeekTimeline({
   }
 
   return (
-    <div className="site-week-timeline" ref={rootRef}>
+    <div
+      className="site-week-timeline"
+      ref={rootRef}
+      style={{ ["--timeline-weeks" as string]: String(weekCount) }}
+    >
       {editable ? (
         <p className="site-week-timeline-hint">
           Add stages as needed. Drag bars to move/resize; click a bar to change
@@ -429,9 +471,20 @@ export function WeekTimeline({
 
       <div className="site-week-timeline-header">
         <div className="site-week-timeline-name-spacer" aria-hidden />
-        {weeks.map((week) => (
-          <div key={week} className="site-week-timeline-col-label">
-            Week {week}
+        {weekIndexes.map((weekIndex) => (
+          <div key={weekIndex} className="site-week-timeline-col-label">
+            <span>Week {weekIndex + 1}</span>
+            <span className="site-week-timeline-col-range">
+              {formatDate(
+                dateKeyFromWeekIndex(origin, weekIndex, weekCount),
+                "d MMM",
+              )}
+              {" – "}
+              {formatDate(
+                dateKeyFromWeekEnd(origin, weekIndex, weekCount),
+                "d MMM",
+              )}
+            </span>
           </div>
         ))}
       </div>
@@ -458,7 +511,7 @@ export function WeekTimeline({
       ) : (
         <div className="site-week-timeline-body">
           {localStages.map((stage, rowIndex) => {
-            const base = stageRange(origin, stage);
+            const base = stageRange(origin, stage, weekCount);
             const range = liveRange[stage.id] || base;
             const span = range.end - range.start + 1;
             const popBelow = rowIndex < 2;

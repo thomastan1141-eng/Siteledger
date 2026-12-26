@@ -94,6 +94,44 @@ export function todayKey(date = new Date()) {
   return singaporeDateKey(date);
 }
 
+/** Shift a yyyy-MM-dd calendar key by whole days (UTC date parts). */
+export function dateKeyMinusDays(dateKey: string, days: number): string {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  if (!y || !m || !d) return dateKey;
+  const cur = new Date(Date.UTC(y, m - 1, d));
+  cur.setUTCDate(cur.getUTCDate() - days);
+  return cur.toISOString().slice(0, 10);
+}
+
+/** Inclusive upload-day bounds in UTC ISO for Firestore createdAt (Asia/Singapore midnight). */
+export function singaporeUploadDayBoundsIso(dateKey: string): {
+  startIso: string;
+  endExclusiveIso: string;
+} {
+  const startIso = new Date(`${dateKey}T00:00:00+08:00`).toISOString();
+  const nextKey = dateKeyMinusDays(dateKey, -1);
+  const endExclusiveIso = new Date(`${nextKey}T00:00:00+08:00`).toISOString();
+  return { startIso, endExclusiveIso };
+}
+
+/** Newest-first list of `count` consecutive Singapore calendar days ending at newestKey. */
+export function singaporeDateWindow(newestKey: string, count = 30): string[] {
+  const oldest = dateKeyMinusDays(newestKey, count - 1);
+  return eachDateKeyInclusive(oldest, newestKey).reverse();
+}
+
+export function formatSingaporeMediaDateHeading(dateKey: string) {
+  const anchor = new Date(`${dateKey}T12:00:00+08:00`);
+  const line = new Intl.DateTimeFormat("en-GB", {
+    timeZone: SINGAPORE_TZ,
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    weekday: "long",
+  }).format(anchor);
+  return line.replace(",", " ·");
+}
+
 /**
  * Inclusive calendar-day keys (yyyy-MM-dd). Swaps if end < start.
  * Uses UTC date parts so Singapore calendar keys iterate without DST skew.
@@ -182,28 +220,87 @@ export function summarizeProjectStages(stages: ScheduleItem[]) {
   return { ordered, ongoing, completed, next };
 }
 
-/** Week index 0–11 from timeline origin for a date key. */
-export function weekIndexFromOrigin(originKey: string, dateKey?: string) {
+function timelineMaxWeekIndex(weekCount: number) {
+  return Math.max(0, weekCount - 1);
+}
+
+/** Total weeks from project commence → target handover (partial weeks count as one). */
+export function getTimelineWeekCount(
+  project: Project,
+  stages: ScheduleItem[],
+): number {
+  const origin = getTimelineOrigin(project, stages);
+  const handover =
+    project.forecastCompletionDate || project.contractCompletionDate;
+
+  if (origin && handover) {
+    const start = parseISO(origin);
+    const end = parseISO(handover);
+    if (isValid(start) && isValid(end)) {
+      const diffDays = differenceInCalendarDays(end, start);
+      if (diffDays < 0) return 1;
+      return Math.max(1, Math.floor(diffDays / 7) + 1);
+    }
+  }
+
+  let maxIndex = 0;
+  const originDate = parseISO(origin);
+  if (isValid(originDate)) {
+    for (const stage of stages) {
+      for (const key of [
+        stage.plannedEndDate,
+        stage.plannedStartDate,
+        stage.actualEndDate,
+        stage.actualStartDate,
+      ]) {
+        if (!key) continue;
+        const date = parseISO(key);
+        if (!isValid(date)) continue;
+        const days = differenceInCalendarDays(date, originDate);
+        if (days >= 0) maxIndex = Math.max(maxIndex, Math.floor(days / 7));
+      }
+    }
+  }
+  return Math.max(1, maxIndex + 1);
+}
+
+/** Week index from timeline origin; clamped to `weekCount` when provided. */
+export function weekIndexFromOrigin(
+  originKey: string,
+  dateKey?: string,
+  weekCount = 12,
+) {
   if (!dateKey) return null;
   const origin = parseISO(originKey);
   const date = parseISO(dateKey);
   if (!isValid(origin) || !isValid(date)) return null;
   const days = differenceInCalendarDays(date, origin);
   if (days < 0) return 0;
-  return Math.min(11, Math.floor(days / 7));
+  const maxIndex = timelineMaxWeekIndex(weekCount);
+  return Math.min(maxIndex, Math.floor(days / 7));
 }
 
-/** Start date (yyyy-MM-dd) for a week index on the 12-week timeline. */
-export function dateKeyFromWeekIndex(originKey: string, weekIndex: number) {
+/** Start date (yyyy-MM-dd) for a week index on the project timeline. */
+export function dateKeyFromWeekIndex(
+  originKey: string,
+  weekIndex: number,
+  weekCount = 12,
+) {
   const origin = parseISO(originKey);
-  const clamped = Math.max(0, Math.min(11, weekIndex));
+  const maxIndex = timelineMaxWeekIndex(weekCount);
+  const clamped = Math.max(0, Math.min(maxIndex, weekIndex));
   return format(addDays(origin, clamped * 7), "yyyy-MM-dd");
 }
 
-/** End date (yyyy-MM-dd) for a week index on the 12-week timeline. */
-export function dateKeyFromWeekEnd(originKey: string, weekIndex: number) {
+/** End date (yyyy-MM-dd) for a week index on the project timeline. */
+export function dateKeyFromWeekEnd(
+  originKey: string,
+  weekIndex: number,
+  weekCount = 12,
+) {
   const origin = parseISO(originKey);
-  const clamped = Math.max(0, Math.min(11, weekIndex));
+  const maxIndex = timelineMaxWeekIndex(weekCount);
+  const clamped = Math.max(0, Math.min(maxIndex, weekIndex));
   return format(addDays(origin, clamped * 7 + 6), "yyyy-MM-dd");
 }
 

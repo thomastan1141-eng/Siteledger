@@ -67,6 +67,7 @@ export async function deleteProjectMediaItem(input: {
   if (!resolved) {
     throw Object.assign(new Error("Project not found."), { status: 404 });
   }
+  const workspaceId = resolved.workspaceId;
 
   const db = getAdminDb();
   const ref = db.doc(
@@ -81,7 +82,7 @@ export async function deleteProjectMediaItem(input: {
   await assertProjectPermission({
     uid: input.uid,
     projectId,
-    workspaceId: resolved.workspaceId,
+    workspaceId,
     action: "DELETE_MEDIA",
     uploadedBy: (data.uploadedBy as string | null) ?? null,
   });

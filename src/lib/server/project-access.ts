@@ -60,9 +60,16 @@ async function resolveShareTarget(input: {
 }): Promise<ShareTarget> {
   const normalized = normalizeEmail(input.email);
   if (input.inviteType === "CLIENT") {
-    const temporaryPassword = validateTemporaryPassword(
-      input.temporaryPassword || "",
-    );
+    const rawPassword = String(input.temporaryPassword || "").trim();
+    if (!rawPassword) {
+      const existing = await lookupShareableAuthUser(input.email);
+      return {
+        ...existing,
+        displayName: existing.displayName,
+        provisionedWithTemporaryPassword: false,
+      };
+    }
+    const temporaryPassword = validateTemporaryPassword(rawPassword);
     try {
       const existing = await getAdminAuth().getUserByEmail(normalized);
       if (existing?.uid) {

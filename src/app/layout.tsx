@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
-import { Outfit } from "next/font/google";
+import { Inter } from "next/font/google";
 import { AuthProvider } from "@/lib/auth-context";
 import { WorkspaceProvider } from "@/lib/workspace-context";
 import { SessionGuard } from "@/components/session-guard";
 import "./globals.css";
 import "@/styles/progress.css";
 
-const siteSans = Outfit({
+const siteSans = Inter({
   variable: "--font-site-sans",
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],

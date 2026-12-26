@@ -7,7 +7,9 @@ import { useAuth } from "@/lib/auth-context";
 import { AUTH_BYPASS } from "@/lib/demo";
 import { consumeLogoutReason } from "@/lib/session";
 import { isPublicSignupEnabled } from "@/lib/registration";
+import { Eye, EyeOff } from "lucide-react";
 import { AuthShell } from "@/components/auth-shell";
+import { IconButton } from "@/components/ui";
 import {
   SiteButton,
   SiteField,
@@ -39,6 +41,7 @@ function LoginForm() {
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     const reason = consumeLogoutReason();
@@ -135,13 +138,25 @@ function LoginForm() {
           />
         </SiteField>
         <SiteField label="Password">
-          <SiteInput
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
+          <div className="sl-input-password-wrap">
+            <SiteInput
+              type={showPassword ? "text" : "password"}
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+            <IconButton
+              type="button"
+              className="sl-input-password-toggle"
+              title={showPassword ? "Hide password" : "Show password"}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-pressed={showPassword}
+              onClick={() => setShowPassword((v) => !v)}
+            >
+              {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+            </IconButton>
+          </div>
         </SiteField>
         <label
           style={{

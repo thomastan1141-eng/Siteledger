@@ -24,7 +24,15 @@ import { dailyPlansPath, requireTenantId } from "../paths";
 
 import { sanitizeForFirestore } from "../sanitize";
 
-import type { DailyPlan, DailyPlanWorkItem } from "../types";
+import {
+  htmlToLegacyItems,
+  sanitizeCalendarHtml,
+} from "../calendar-rich-text";
+import type {
+  DailyPlan,
+  DailyPlanCellFormat,
+  DailyPlanWorkItem,
+} from "../types";
 import { eachDateKeyInclusive } from "../utils";
 
 
@@ -219,7 +227,11 @@ export async function saveDailyPlan(input: {
 
   date: string;
 
-  items: DailyPlanWorkItem[];
+  items?: DailyPlanWorkItem[];
+
+  contentHtml?: string | null;
+
+  cellFormat?: DailyPlanCellFormat | null;
 
   reminder?: string;
 
@@ -235,7 +247,15 @@ export async function saveDailyPlan(input: {
 
   const ws = requireTenantId(input.workspaceId);
 
-  const items = input.items
+  const sanitized = input.contentHtml
+    ? sanitizeCalendarHtml(input.contentHtml)
+    : "";
+  const normalizedHtml = sanitized.trim() || null;
+
+  const items = (input.items?.length
+    ? input.items
+    : htmlToLegacyItems(normalizedHtml || "")
+  )
 
     .map((item) => ({
 
@@ -245,9 +265,7 @@ export async function saveDailyPlan(input: {
 
     }))
 
-    .filter((item) => item.workText)
-
-    .slice(0, 4);
+    .filter((item) => item.workText);
 
 
 
@@ -271,11 +289,15 @@ export async function saveDailyPlan(input: {
 
     items,
 
+    contentHtml: normalizedHtml,
+
+    cellFormat: input.cellFormat || existing?.cellFormat || null,
+
     clientVisible: input.clientVisible !== false,
 
-    reminder: input.reminder?.trim() || null,
+    reminder: input.reminder?.trim() ?? existing?.reminder ?? null,
 
-    note: input.note?.trim() || null,
+    note: input.note?.trim() ?? existing?.note ?? null,
 
     createdAt: existing?.createdAt || now,
 
@@ -339,7 +361,12 @@ export async function listClientVisiblePlans(
 
   });
 
-  return plans.filter((plan) => plan.items.length > 0 || plan.note);
+  return plans.filter(
+    (plan) =>
+      plan.items.length > 0 ||
+      plan.note ||
+      (plan.contentHtml && plan.contentHtml.trim()),
+  );
 
 }
 

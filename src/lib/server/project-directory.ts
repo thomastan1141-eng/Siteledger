@@ -284,7 +284,9 @@ export async function listProjectsForUser(
       }),
   );
 
-  return results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return results.sort((a, b) =>
+    String(b.createdAt || "").localeCompare(String(a.createdAt || "")),
+  );
 }
 
 export type ResolvedProject = {

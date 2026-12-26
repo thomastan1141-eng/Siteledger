@@ -107,7 +107,7 @@ export default function SchedulePage() {
         }
       />
 
-      <SiteSection title="12-week timeline">
+      <SiteSection title="Project timeline">
         <WeekTimeline
           project={project}
           stages={summary.ordered}
