@@ -9,11 +9,19 @@ import {
   where,
 } from "firebase/firestore";
 import {
+  deleteObject,
   getDownloadURL,
   ref,
+  updateMetadata,
   uploadBytesResumable,
   type UploadTaskSnapshot,
 } from "firebase/storage";
+import {
+  DEFAULT_3D_FOLDER_ID,
+  DEFAULT_3D_FOLDER_NAME,
+  new3dFolderId,
+  normalizeProject3dState,
+} from "../project-3d";
 import { getFirebaseAuth, getFirebaseDb, getFirebaseStorage } from "../firebase";
 import { COMPANY_ID } from "../constants";
 import { AUTH_BYPASS, DEMO_PROJECTS } from "../demo";
@@ -38,14 +46,17 @@ import type {
   ForecastStatus,
   Project,
   Project3DImage,
+  Project3DFolder,
   ProjectStatus,
 } from "../types";
 
-let demoProjects: Project[] = DEMO_PROJECTS.map((p) => ({
-  ...p,
-  images3d: p.images3d ? [...p.images3d] : [],
-  workspaceId: p.workspaceId || COMPANY_ID,
-}));
+let demoProjects: Project[] = DEMO_PROJECTS.map((p) =>
+  normalizeProject3dState({
+    ...p,
+    images3d: p.images3d ? [...p.images3d] : [],
+    workspaceId: p.workspaceId || COMPANY_ID,
+  }),
+);
 
 export type ProjectInput = {
   workspaceId?: string;
@@ -57,6 +68,7 @@ export type ProjectInput = {
   tour3dUrl?: string | null;
   tour3dLabel?: string | null;
   images3d?: Project3DImage[];
+  folders3d?: Project3DFolder[];
   overview3dImageId?: string | null;
   startDate?: string | null;
   contractCompletionDate?: string | null;
@@ -115,10 +127,25 @@ function mapProject(id: string, data: Record<string, unknown>): Project {
     videoCount: Number(data.videoCount || 0),
     storageBytes: Number(data.storageBytes || 0),
   };
-  return {
+  return normalizeProject3dState({
     ...project,
     forecastStatus: project.forecastStatus || deriveForecastStatus(project),
-  };
+  });
+}
+
+function withNormalized3d(project: Project): Project {
+  return normalizeProject3dState(project);
+}
+
+async function sync3dStoragePublished(
+  storagePath: string,
+  published: boolean,
+) {
+  if (AUTH_BYPASS || storagePath.startsWith("demo/")) return;
+  const storageRef = ref(getFirebaseStorage(), storagePath);
+  await updateMetadata(storageRef, {
+    customMetadata: { published: published ? "true" : "false" },
+  });
 }
 
 function resolveTenant(workspaceId?: string | null) {
@@ -750,15 +777,169 @@ export async function saveTour3dLink(
   );
 }
 
-export async function uploadProject3dImages(
+export async function ensureProject3dFolders(
   projectId: string,
-  files: File[],
-  onProgress?: (fileName: string, pct: number) => void,
   workspaceId?: string,
 ) {
   const project = await getProject(projectId, workspaceId);
   if (!project) throw new Error("Project not found");
+  const normalized = withNormalized3d(project);
+  if (
+    (normalized.folders3d || []).length > 0 &&
+    (normalized.folders3d || []).some((f) => f.id === DEFAULT_3D_FOLDER_ID)
+  ) {
+    return normalized;
+  }
+  const folders = normalized.folders3d?.length
+    ? normalized.folders3d
+    : [
+        {
+          id: DEFAULT_3D_FOLDER_ID,
+          name: DEFAULT_3D_FOLDER_NAME,
+          createdAt: new Date().toISOString(),
+        },
+      ];
+  const next = await updateProject(
+    projectId,
+    {
+      folders3d: folders,
+      images3d: normalized.images3d || [],
+    },
+    workspaceId || project.workspaceId,
+  );
+  return withNormalized3d(next);
+}
+
+export async function createProject3dFolder(
+  projectId: string,
+  name: string,
+  workspaceId?: string,
+) {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error("Folder name is required.");
+  const project = withNormalized3d(
+    (await getProject(projectId, workspaceId))!,
+  );
+  const folder: Project3DFolder = {
+    id: new3dFolderId(),
+    name: trimmed,
+    createdAt: new Date().toISOString(),
+  };
+  return updateProject(
+    projectId,
+    { folders3d: [...(project.folders3d || []), folder] },
+    workspaceId || project.workspaceId,
+  ).then(withNormalized3d);
+}
+
+export async function renameProject3dFolder(
+  projectId: string,
+  folderId: string,
+  name: string,
+  workspaceId?: string,
+) {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error("Folder name is required.");
+  const project = withNormalized3d(
+    (await getProject(projectId, workspaceId))!,
+  );
+  const folders = (project.folders3d || []).map((f) =>
+    f.id === folderId ? { ...f, name: trimmed } : f,
+  );
+  return updateProject(
+    projectId,
+    { folders3d: folders },
+    workspaceId || project.workspaceId,
+  ).then(withNormalized3d);
+}
+
+export async function deleteProject3dFolder(
+  projectId: string,
+  folderId: string,
+  workspaceId?: string,
+) {
+  const project = withNormalized3d(
+    (await getProject(projectId, workspaceId))!,
+  );
+  const inFolder = (project.images3d || []).filter(
+    (img) => (img.folderId || DEFAULT_3D_FOLDER_ID) === folderId,
+  );
+  if (inFolder.length) {
+    throw new Error("Move or delete images in this folder before deleting it.");
+  }
+  const folders = (project.folders3d || []).filter((f) => f.id !== folderId);
+  if (!folders.length) {
+    throw new Error("At least one folder is required.");
+  }
+  return updateProject(
+    projectId,
+    { folders3d: folders },
+    workspaceId || project.workspaceId,
+  ).then(withNormalized3d);
+}
+
+export async function moveProject3dImage(
+  projectId: string,
+  imageId: string,
+  folderId: string,
+  workspaceId?: string,
+) {
+  const project = withNormalized3d(
+    (await getProject(projectId, workspaceId))!,
+  );
+  if (!(project.folders3d || []).some((f) => f.id === folderId)) {
+    throw new Error("Folder not found.");
+  }
+  const nextImages = (project.images3d || []).map((img) =>
+    img.id === imageId ? { ...img, folderId } : img,
+  );
+  return updateProject(
+    projectId,
+    { images3d: nextImages },
+    workspaceId || project.workspaceId,
+  ).then(withNormalized3d);
+}
+
+export async function setProject3dImagePublished(
+  projectId: string,
+  imageId: string,
+  published: boolean,
+  workspaceId?: string,
+) {
+  const project = withNormalized3d(
+    (await getProject(projectId, workspaceId))!,
+  );
+  const image = (project.images3d || []).find((img) => img.id === imageId);
+  if (!image) throw new Error("3D image not found");
+  await sync3dStoragePublished(image.storagePath, published);
+  const nextImages = (project.images3d || []).map((img) =>
+    img.id === imageId ? { ...img, published } : img,
+  );
+  return updateProject(
+    projectId,
+    { images3d: nextImages },
+    workspaceId || project.workspaceId,
+  ).then(withNormalized3d);
+}
+
+export async function uploadProject3dImages(
+  projectId: string,
+  files: File[],
+  folderId: string,
+  onProgress?: (fileName: string, pct: number) => void,
+  workspaceId?: string,
+) {
+  const project = withNormalized3d(
+    (await getProject(projectId, workspaceId))!,
+  );
   const ws = resolveTenant(workspaceId || project.workspaceId);
+  const targetFolder =
+    folderId ||
+    project.folders3d?.[0]?.id ||
+    DEFAULT_3D_FOLDER_ID;
+  if (!(project.folders3d || []).some((f) => f.id === targetFolder)) {
+    throw new Error("Folder not found.");
+  }
 
   const uploaded: Project3DImage[] = [];
 
@@ -774,6 +955,8 @@ export async function uploadProject3dImages(
         storagePath: `demo/3d/${file.name}`,
         sizeBytes: file.size,
         createdAt: new Date().toISOString(),
+        folderId: targetFolder,
+        published: false,
       });
       continue;
     }
@@ -787,6 +970,7 @@ export async function uploadProject3dImages(
     const storageRef = ref(getFirebaseStorage(), path);
     const task = uploadBytesResumable(storageRef, file, {
       contentType: file.type || "image/jpeg",
+      customMetadata: { published: "false" },
     });
 
     await new Promise<UploadTaskSnapshot>((resolve, reject) => {
@@ -811,31 +995,38 @@ export async function uploadProject3dImages(
       storagePath: path,
       sizeBytes: file.size,
       createdAt: new Date().toISOString(),
+      folderId: targetFolder,
+      published: false,
     });
   }
 
   if (!uploaded.length) return project;
 
-  const nextImages = [...uploaded, ...(project.images3d || [])];
-  const shouldSelect =
-    !project.overview3dImageId ||
-    !(project.images3d || []).some((img) => img.id === project.overview3dImageId);
+  const folders =
+    (project.folders3d?.length || 0) > 0
+      ? project.folders3d
+      : [
+          {
+            id: DEFAULT_3D_FOLDER_ID,
+            name: DEFAULT_3D_FOLDER_NAME,
+            createdAt: new Date().toISOString(),
+          },
+        ];
 
-  return updateProject(
-    projectId,
-    {
-      images3d: nextImages,
-      storageBytes:
-        project.storageBytes +
-        uploaded.reduce((sum, item) => sum + item.sizeBytes, 0),
-      ...(shouldSelect
-        ? {
-            overview3dImageId: uploaded[0].id,
-            coverPhotoUrl: uploaded[0].downloadUrl,
-          }
-        : {}),
-    },
-    ws,
+  const nextImages = [...uploaded, ...(project.images3d || [])];
+
+  return withNormalized3d(
+    await updateProject(
+      projectId,
+      {
+        folders3d: folders,
+        images3d: nextImages,
+        storageBytes:
+          project.storageBytes +
+          uploaded.reduce((sum, item) => sum + item.sizeBytes, 0),
+      },
+      ws,
+    ),
   );
 }
 
@@ -844,27 +1035,43 @@ export async function removeProject3dImage(
   imageId: string,
   workspaceId?: string,
 ) {
-  const project = await getProject(projectId, workspaceId);
-  if (!project) throw new Error("Project not found");
+  const project = withNormalized3d(
+    (await getProject(projectId, workspaceId))!,
+  );
   const nextImages = (project.images3d || []).filter((img) => img.id !== imageId);
   const removed = (project.images3d || []).find((img) => img.id === imageId);
   const clearingSelected = project.overview3dImageId === imageId;
-  return updateProject(
-    projectId,
-    {
-      images3d: nextImages,
-      storageBytes: Math.max(
-        0,
-        project.storageBytes - (removed?.sizeBytes || 0),
-      ),
-      ...(clearingSelected
-        ? {
-            overview3dImageId: nextImages[0]?.id || null,
-            coverPhotoUrl: nextImages[0]?.downloadUrl || null,
-          }
-        : {}),
-    },
-    workspaceId || project.workspaceId,
+  if (
+    removed &&
+    !AUTH_BYPASS &&
+    removed.storagePath &&
+    !removed.storagePath.startsWith("demo/")
+  ) {
+    try {
+      await deleteObject(ref(getFirebaseStorage(), removed.storagePath));
+    } catch {
+      /* best-effort */
+    }
+  }
+  const fallbackOverview = nextImages[0];
+  return withNormalized3d(
+    await updateProject(
+      projectId,
+      {
+        images3d: nextImages,
+        storageBytes: Math.max(
+          0,
+          project.storageBytes - (removed?.sizeBytes || 0),
+        ),
+        ...(clearingSelected
+          ? {
+              overview3dImageId: fallbackOverview?.id || null,
+              coverPhotoUrl: fallbackOverview?.downloadUrl || null,
+            }
+          : {}),
+      },
+      workspaceId || project.workspaceId,
+    ),
   );
 }
 
@@ -873,16 +1080,19 @@ export async function selectOverview3dImage(
   imageId: string,
   workspaceId?: string,
 ) {
-  const project = await getProject(projectId, workspaceId);
-  if (!project) throw new Error("Project not found");
+  const project = withNormalized3d(
+    (await getProject(projectId, workspaceId))!,
+  );
   const image = (project.images3d || []).find((img) => img.id === imageId);
   if (!image) throw new Error("3D image not found");
-  return updateProject(
-    projectId,
-    {
-      overview3dImageId: image.id,
-      coverPhotoUrl: image.downloadUrl,
-    },
-    workspaceId || project.workspaceId,
+  return withNormalized3d(
+    await updateProject(
+      projectId,
+      {
+        overview3dImageId: image.id,
+        coverPhotoUrl: image.downloadUrl,
+      },
+      workspaceId || project.workspaceId,
+    ),
   );
 }

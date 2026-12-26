@@ -13,6 +13,7 @@ import { fetchMyProjects } from "./services/projects";
 import { listSchedule, summarizeSchedule } from "./services/schedule";
 import { groupUpdatesByDate, listUpdates } from "./services/updates";
 import { listMedia } from "./services/media";
+import { projectForClientPortal } from "./project-3d";
 import type { DailyUpdate, MediaItem, Project, ScheduleItem } from "./types";
 import { SiteSpinner } from "@/components/progress/primitives";
 
@@ -60,7 +61,7 @@ export function ClientProjectProvider({ children }: { children: ReactNode }) {
       listUpdates(next.id, { clientOnly: true, workspaceId: ws }),
       listMedia(next.id, { clientOnly: true, workspaceId: ws }),
     ]);
-    setProject(next);
+    setProject(projectForClientPortal(next));
     setSchedule(s);
     setUpdates(u);
     setMedia(m);

@@ -232,6 +232,12 @@ export interface WorkspaceMember {
   createdAt: string;
 }
 
+export interface Project3DFolder {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
 export interface Project3DImage {
   id: string;
   fileName: string;
@@ -239,6 +245,9 @@ export interface Project3DImage {
   storagePath: string;
   sizeBytes: number;
   createdAt: string;
+  folderId?: string;
+  /** When omitted on legacy records, treated as published for backward compatibility. */
+  published?: boolean;
 }
 
 export interface Project {
@@ -261,6 +270,8 @@ export interface Project {
   tour3dLabel?: string | null;
   /** Uploaded 3D / panorama stills shown on overview */
   images3d?: Project3DImage[];
+  /** Folder groupings for 3D stills */
+  folders3d?: Project3DFolder[];
   /** Which 3D image is shown as the overview hero */
   overview3dImageId?: string;
   startDate?: string | null;

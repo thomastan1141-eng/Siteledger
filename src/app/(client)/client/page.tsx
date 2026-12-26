@@ -7,10 +7,8 @@ import {
 } from "@/components/progress/primitives";
 import { ProgressMediaGrid } from "@/components/progress/media-grid";
 import { MonthWorkCalendar } from "@/components/progress/month-calendar";
-import {
-  getOverviewDisplayImage,
-  Overview3DPanel,
-} from "@/components/progress/overview-3d";
+import { Overview3DPanel } from "@/components/progress/overview-3d";
+import { getOverviewDisplayImage } from "@/lib/project-3d";
 import {
   ForecastPill,
   ProjectStatusPill,
@@ -48,10 +46,10 @@ export default function ClientOverviewPage() {
 
       <div className="site-hero-panel">
         <div className="site-hero-visual">
-          {getOverviewDisplayImage(project) ? (
+          {getOverviewDisplayImage(project, "client") ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={getOverviewDisplayImage(project) || undefined}
+              src={getOverviewDisplayImage(project, "client") || undefined}
               alt={getProjectDisplayName(project)}
             />
           ) : null}
@@ -199,7 +197,7 @@ export default function ClientOverviewPage() {
         </div>
       </SiteSection>
 
-      <Overview3DPanel project={project} editable={false} />
+      <Overview3DPanel project={project} editable={false} clientView />
 
       <SiteSection
         title="Latest from site"

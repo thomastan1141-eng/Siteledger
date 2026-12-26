@@ -21,10 +21,8 @@ import { ProgressTimeline } from "@/components/progress/timeline";
 import { JournalComposer } from "@/components/progress/journal-composer";
 import { ManageStagesDialog } from "@/components/progress/manage-stages";
 import { MonthWorkCalendar } from "@/components/progress/month-calendar";
-import {
-  getOverviewDisplayImage,
-  Overview3DPanel,
-} from "@/components/progress/overview-3d";
+import { Overview3DPanel } from "@/components/progress/overview-3d";
+import { getOverviewDisplayImage } from "@/lib/project-3d";
 import {
   ProjectChrome,
   ProjectChromeActions,

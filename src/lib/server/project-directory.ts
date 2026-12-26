@@ -104,6 +104,9 @@ function mapProjectDoc(
     tour3dUrl: (data.tour3dUrl as string) ?? null,
     tour3dLabel: (data.tour3dLabel as string) ?? null,
     images3d: Array.isArray(data.images3d) ? (data.images3d as Project["images3d"]) : [],
+    folders3d: Array.isArray(data.folders3d)
+      ? (data.folders3d as Project["folders3d"])
+      : [],
     overview3dImageId: data.overview3dImageId as string | undefined,
     startDate: (data.startDate as string) ?? null,
     contractCompletionDate: (data.contractCompletionDate as string) ?? null,

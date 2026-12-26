@@ -305,7 +305,10 @@ service firebase.storage {
     match /companies/{companyId}/projects/{projectId}/3d/{fileName} {
       allow read: if isProjectCreator(companyId, projectId)
         || canColleagueEditProjectAssets(companyId, projectId)
-        || isClientOnProject(companyId, projectId);
+        || (
+          isClientOnProject(companyId, projectId)
+          && resource.metadata.get('published', 'true') == 'true'
+        );
       allow write: if (
           isProjectCreator(companyId, projectId)
           || canColleagueEditProjectAssets(companyId, projectId)
