@@ -1,12 +1,19 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
+  ChevronDown,
+  ChevronRight,
+  Download,
   ExternalLink,
+  Eye,
+  EyeOff,
+  Folder,
   FolderPlus,
   ImagePlus,
   Pencil,
+  Star,
   Trash2,
 } from "lucide-react";
 import {
@@ -28,8 +35,12 @@ import {
   is3dImagePublished,
   normalizeProject3dState,
 } from "@/lib/project-3d";
-import type { Project } from "@/lib/types";
+import type { Project, Project3DImage, Project3DFolder } from "@/lib/types";
 import { isImageFile } from "@/lib/utils";
+import {
+  Overview3DLightbox,
+  downloadProject3dImage,
+} from "@/components/progress/overview-3d-lightbox";
 import {
   SiteButton,
   SiteField,
@@ -54,16 +65,20 @@ export function Overview3DPanel({
     () => normalizeProject3dState(project),
     [project],
   );
-  const folders = useMemo(() => {
-    if (!clientView) return normalized.folders3d || [];
-    return (normalized.folders3d || []).filter((folder) =>
-      (normalized.images3d || []).some(
-        (img) =>
-          is3dImagePublished(img) &&
-          (img.folderId || DEFAULT_3D_FOLDER_ID) === folder.id,
+
+  const hostFolders = normalized.folders3d || [];
+  const clientFolders = useMemo(
+    () =>
+      hostFolders.filter((folder) =>
+        (normalized.images3d || []).some(
+          (img) =>
+            is3dImagePublished(img) &&
+            (img.folderId || DEFAULT_3D_FOLDER_ID) === folder.id,
+        ),
       ),
-    );
-  }, [clientView, normalized]);
+    [hostFolders, normalized.images3d],
+  );
+  const folders = clientView ? clientFolders : hostFolders;
 
   const [link, setLink] = useState(project.tour3dUrl || "");
   const [label, setLabel] = useState(project.tour3dLabel || "");
@@ -77,25 +92,26 @@ export function Overview3DPanel({
   const [selectedFolderId, setSelectedFolderId] = useState(
     folders[0]?.id || DEFAULT_3D_FOLDER_ID,
   );
+  const [expandedClientFolders, setExpandedClientFolders] = useState<
+    Record<string, boolean>
+  >({});
   const [newFolderName, setNewFolderName] = useState("");
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [moveMenuImageId, setMoveMenuImageId] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{
+    images: Project3DImage[];
+    index: number;
+  } | null>(null);
 
   const workspaceId = project.workspaceId || project.companyId;
-  const counts = folderImageCounts(
-    normalized.folders3d || [],
-    normalized.images3d || [],
-  );
-
-  const visibleImages = useMemo(() => {
-    const inFolder = imagesInFolder(
-      normalized.images3d || [],
-      selectedFolderId,
-    );
-    return clientView ? inFolder.filter(is3dImagePublished) : inFolder;
-  }, [clientView, normalized.images3d, selectedFolderId]);
-
+  const counts = folderImageCounts(hostFolders, normalized.images3d || []);
   const selectedOverviewId = project.overview3dImageId;
+
+  const hostVisibleImages = useMemo(
+    () => imagesInFolder(normalized.images3d || [], selectedFolderId),
+    [normalized.images3d, selectedFolderId],
+  );
 
   useEffect(() => {
     setLink(project.tour3dUrl || "");
@@ -119,9 +135,7 @@ export function Overview3DPanel({
           onUpdated?.(next);
         }
       })
-      .catch(() => {
-        /* non-blocking */
-      });
+      .catch(() => {});
   }, [
     editable,
     clientView,
@@ -131,6 +145,12 @@ export function Overview3DPanel({
     workspaceId,
     onUpdated,
   ]);
+
+  function openLightbox(images: Project3DImage[], imageId: string) {
+    const idx = images.findIndex((i) => i.id === imageId);
+    if (idx < 0) return;
+    setLightbox({ images, index: idx });
+  }
 
   async function onSaveLink(e: FormEvent) {
     e.preventDefault();
@@ -160,7 +180,6 @@ export function Overview3DPanel({
       setError("Please choose image files for 3D / panorama upload.");
       return;
     }
-
     setUploading(true);
     setError("");
     setMessage("");
@@ -174,43 +193,12 @@ export function Overview3DPanel({
         workspaceId,
       );
       onUpdated?.(next);
-      setMessage(`${imagesOnly.length} image(s) uploaded to this folder.`);
+      setMessage(`${imagesOnly.length} image(s) uploaded.`);
       setProgress({});
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed");
     } finally {
       setUploading(false);
-    }
-  }
-
-  async function onSelectOverview(imageId: string) {
-    setError("");
-    try {
-      const next = await selectOverview3dImage(
-        project.id,
-        imageId,
-        workspaceId,
-      );
-      onUpdated?.(next);
-      setMessage("Overview image updated.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to select image");
-    }
-  }
-
-  async function onTogglePublish(imageId: string, publish: boolean) {
-    setError("");
-    try {
-      const next = await setProject3dImagePublished(
-        project.id,
-        imageId,
-        publish,
-        workspaceId,
-      );
-      onUpdated?.(next);
-      setMessage(publish ? "Image published for clients." : "Image is private.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update status");
     }
   }
 
@@ -226,11 +214,20 @@ export function Overview3DPanel({
       );
       onUpdated?.(next);
       setNewFolderName("");
-      setSelectedFolderId(next.folders3d?.[next.folders3d.length - 1]?.id || "");
+      const created = next.folders3d?.[next.folders3d.length - 1]?.id;
+      if (created) setSelectedFolderId(created);
       setMessage("Folder created.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create folder");
     }
+  }
+
+  function publishedCountInFolder(folderId: string) {
+    return (normalized.images3d || []).filter(
+      (img) =>
+        is3dImagePublished(img) &&
+        (img.folderId || DEFAULT_3D_FOLDER_ID) === folderId,
+    ).length;
   }
 
   return (
@@ -238,20 +235,19 @@ export function Overview3DPanel({
       title="3D view"
       description={
         clientView
-          ? "Published 3D stills grouped by version folder."
-          : "Save a tour link, organize stills in folders, publish individually, and set the overview hero."
+          ? "Published 3D stills by version folder."
+          : "Tour link, version folders, per-image publish, and overview hero."
       }
     >
-      <div className="site-3d-panel">
+      <div className="site-3d-panel site-3d-panel--stacked">
         <div className="site-3d-link-card">
           <div className="site-3d-link-head">
             <Box size={18} />
             <div>
               <strong>3D tour link</strong>
-              <p>Matterport, Kuula, or any shareable 3D walkthrough URL.</p>
+              <p>Matterport, Kuula, or any shareable walkthrough URL.</p>
             </div>
           </div>
-
           {editable && editingLink ? (
             <form onSubmit={onSaveLink} className="site-3d-link-form">
               <SiteField label="3D link URL">
@@ -278,11 +274,7 @@ export function Overview3DPanel({
                   <SiteButton
                     type="button"
                     variant="ghost"
-                    onClick={() => {
-                      setLink(project.tour3dUrl || "");
-                      setLabel(project.tour3dLabel || "");
-                      setEditingLink(false);
-                    }}
+                    onClick={() => setEditingLink(false)}
                   >
                     Cancel
                   </SiteButton>
@@ -316,107 +308,96 @@ export function Overview3DPanel({
           )}
         </div>
 
-        <div className="site-3d-images-card">
+        <div className="site-3d-images-card site-3d-images-card--wide">
           <div className="site-3d-link-head">
             <ImagePlus size={18} />
             <div>
               <strong>3D images</strong>
               <p>
-                {editable
-                  ? "Choose a folder, upload stills, publish per image, and set overview separately."
-                  : clientView
-                    ? "Published images in each folder."
-                    : "Images in the selected folder."}
+                {clientView
+                  ? "Expand a folder to view published stills."
+                  : editable
+                    ? "Upload, publish, and set overview per image."
+                    : "Published folders and stills."}
               </p>
             </div>
           </div>
 
-          <div className="site-3d-folder-layout">
-            <div className="site-3d-folder-rail">
-              {folders.map((folder) => {
-                const count = clientView
-                  ? (normalized.images3d || []).filter(
-                      (img) =>
-                        is3dImagePublished(img) &&
-                        (img.folderId || DEFAULT_3D_FOLDER_ID) === folder.id,
-                    ).length
-                  : counts[folder.id] || 0;
-                if (clientView && count === 0) return null;
-                const active = folder.id === selectedFolderId;
-                return (
-                  <FolderRow
-                    key={folder.id}
-                    folder={folder}
-                    active={active}
-                    count={count}
-                    editable={editable && !clientView}
-                    renaming={renamingFolderId === folder.id}
-                    renameValue={renameValue}
-                    onSelect={() => setSelectedFolderId(folder.id)}
-                    onRenameStart={() => {
-                      setRenamingFolderId(folder.id);
-                      setRenameValue(folder.name);
-                    }}
-                    onRenameChange={setRenameValue}
-                    onRenameSave={async () => {
-                      try {
-                        const next = await renameProject3dFolder(
-                          project.id,
-                          folder.id,
-                          renameValue,
-                          workspaceId,
-                        );
-                        onUpdated?.(next);
-                        setRenamingFolderId(null);
-                      } catch (err) {
-                        setError(
-                          err instanceof Error ? err.message : "Rename failed",
-                        );
-                      }
-                    }}
-                    onRenameCancel={() => setRenamingFolderId(null)}
-                    onDelete={async () => {
-                      try {
-                        const next = await deleteProject3dFolder(
-                          project.id,
-                          folder.id,
-                          workspaceId,
-                        );
-                        onUpdated?.(next);
-                        if (selectedFolderId === folder.id) {
-                          setSelectedFolderId(
-                            next.folders3d?.[0]?.id || DEFAULT_3D_FOLDER_ID,
-                          );
-                        }
-                      } catch (err) {
-                        setError(
-                          err instanceof Error ? err.message : "Delete failed",
-                        );
-                      }
-                    }}
-                    canDelete={(normalized.folders3d || []).length > 1}
-                  />
-                );
-              })}
+          {clientView ? (
+            <ClientFolderGallery
+              folders={folders}
+              normalized={normalized}
+              overviewId={selectedOverviewId}
+              expanded={expandedClientFolders}
+              onToggleFolder={(id) =>
+                setExpandedClientFolders((prev) => ({
+                  ...prev,
+                  [id]: !prev[id],
+                }))
+              }
+              publishedCountInFolder={publishedCountInFolder}
+              onOpenLightbox={openLightbox}
+            />
+          ) : (
+            <>
+              <HostFolderTabs
+                folders={folders}
+                selectedFolderId={selectedFolderId}
+                counts={counts}
+                editable={editable}
+                renamingFolderId={renamingFolderId}
+                renameValue={renameValue}
+                newFolderName={newFolderName}
+                onSelectFolder={setSelectedFolderId}
+                onRenameStart={(id, name) => {
+                  setRenamingFolderId(id);
+                  setRenameValue(name);
+                }}
+                onRenameChange={setRenameValue}
+                onRenameSave={async (folderId) => {
+                  try {
+                    const next = await renameProject3dFolder(
+                      project.id,
+                      folderId,
+                      renameValue,
+                      workspaceId,
+                    );
+                    onUpdated?.(next);
+                    setRenamingFolderId(null);
+                  } catch (err) {
+                    setError(
+                      err instanceof Error ? err.message : "Rename failed",
+                    );
+                  }
+                }}
+                onRenameCancel={() => setRenamingFolderId(null)}
+                onDeleteFolder={async (folderId) => {
+                  try {
+                    const next = await deleteProject3dFolder(
+                      project.id,
+                      folderId,
+                      workspaceId,
+                    );
+                    onUpdated?.(next);
+                    if (selectedFolderId === folderId) {
+                      setSelectedFolderId(
+                        next.folders3d?.[0]?.id || DEFAULT_3D_FOLDER_ID,
+                      );
+                    }
+                  } catch (err) {
+                    setError(
+                      err instanceof Error ? err.message : "Delete failed",
+                    );
+                  }
+                }}
+                canDeleteFolder={(folders || []).length > 1}
+                onNewFolderNameChange={setNewFolderName}
+                onCreateFolder={onCreateFolder}
+              />
 
-              {editable && !clientView ? (
-                <form onSubmit={onCreateFolder} className="site-3d-new-folder">
-                  <SiteInput
-                    placeholder="New folder name"
-                    value={newFolderName}
-                    onChange={(e) => setNewFolderName(e.target.value)}
-                  />
-                  <SiteButton type="submit" variant="ghost" title="Add folder">
-                    <FolderPlus size={16} />
-                  </SiteButton>
-                </form>
-              ) : null}
-            </div>
-
-            <div className="site-3d-folder-content">
-              {editable && !clientView ? (
+              {editable ? (
                 <label
-                  className="site-dropzone"
+                  className="site-dropzone site-dropzone--compact"
                   data-active={dragOver}
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -430,9 +411,9 @@ export function Overview3DPanel({
                   }}
                 >
                   <strong>
-                    {uploading ? "Uploading…" : "Drop images into this folder"}
+                    {uploading ? "Uploading…" : "Drop images here or browse"}
                   </strong>
-                  <span>JPG / PNG / HEIC · multiple files · new uploads start as Private</span>
+                  <span>New uploads are private until published</span>
                   <input
                     type="file"
                     accept=".jpg,.jpeg,.png,.heic,.heif,image/*"
@@ -446,69 +427,83 @@ export function Overview3DPanel({
                 </label>
               ) : null}
 
-              {visibleImages.length ? (
-                <div className="site-3d-grid">
-                  {visibleImages.map((image) => {
-                    const isOverview = image.id === selectedOverviewId;
-                    const published = is3dImagePublished(image);
-                    return (
-                      <ImageTile
-                        key={image.id}
-                        image={image}
-                        editable={editable && !clientView}
-                        isOverview={isOverview}
-                        published={published}
-                        folders={normalized.folders3d || []}
-                        currentFolderId={image.folderId || DEFAULT_3D_FOLDER_ID}
-                        onSetOverview={() => onSelectOverview(image.id)}
-                        onTogglePublish={(pub) =>
-                          onTogglePublish(image.id, pub)
-                        }
-                        onMove={async (folderId) => {
-                          try {
-                            const next = await moveProject3dImage(
-                              project.id,
-                              image.id,
-                              folderId,
-                              workspaceId,
-                            );
-                            onUpdated?.(next);
-                          } catch (err) {
-                            setError(
-                              err instanceof Error ? err.message : "Move failed",
-                            );
-                          }
-                        }}
-                        onRemove={async () => {
-                          try {
-                            const next = await removeProject3dImage(
-                              project.id,
-                              image.id,
-                              workspaceId,
-                            );
-                            onUpdated?.(next);
-                          } catch (err) {
-                            setError(
-                              err instanceof Error
-                                ? err.message
-                                : "Failed to remove image",
-                            );
-                          }
-                        }}
-                        progress={progress[image.fileName]}
-                      />
+              <ImageGalleryGrid
+                images={hostVisibleImages}
+                editable={editable}
+                overviewId={selectedOverviewId}
+                folders={hostFolders}
+                moveMenuImageId={moveMenuImageId}
+                onMoveMenuToggle={setMoveMenuImageId}
+                progress={progress}
+                onOpenLightbox={(id) => openLightbox(hostVisibleImages, id)}
+                onSetOverview={async (imageId) => {
+                  try {
+                    const next = await selectOverview3dImage(
+                      project.id,
+                      imageId,
+                      workspaceId,
                     );
-                  })}
-                </div>
-              ) : (
-                <p className="site-3d-empty">
-                  {clientView
-                    ? "No published images in this folder."
-                    : "No images in this folder yet."}
-                </p>
-              )}
-            </div>
-          </div>
+                    onUpdated?.(next);
+                    setMessage("Overview image updated.");
+                  } catch (err) {
+                    setError(
+                      err instanceof Error
+                        ? err.message
+                        : "Failed to set overview",
+                    );
+                  }
+                }}
+                onTogglePublish={async (imageId, pub) => {
+                  try {
+                    const next = await setProject3dImagePublished(
+                      project.id,
+                      imageId,
+                      pub,
+                      workspaceId,
+                    );
+                    onUpdated?.(next);
+                  } catch (err) {
+                    setError(
+                      err instanceof Error ? err.message : "Publish failed",
+                    );
+                  }
+                }}
+                onMove={async (imageId, folderId) => {
+                  setMoveMenuImageId(null);
+                  try {
+                    const next = await moveProject3dImage(
+                      project.id,
+                      imageId,
+                      folderId,
+                      workspaceId,
+                    );
+                    onUpdated?.(next);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Move failed");
+                  }
+                }}
+                onRemove={async (imageId) => {
+                  if (!confirm("Delete this image?")) return;
+                  try {
+                    const next = await removeProject3dImage(
+                      project.id,
+                      imageId,
+                      workspaceId,
+                    );
+                    onUpdated?.(next);
+                  } catch (err) {
+                    setError(
+                      err instanceof Error ? err.message : "Delete failed",
+                    );
+                  }
+                }}
+                clientActionsOnly={false}
+              />
+              {!hostVisibleImages.length ? (
+                <p className="site-3d-empty">No images in this folder yet.</p>
+              ) : null}
+            </>
+          )}
         </div>
       </div>
 
@@ -522,229 +517,440 @@ export function Overview3DPanel({
           {error}
         </p>
       ) : null}
+
+      {lightbox ? (
+        <Overview3DLightbox
+          images={lightbox.images}
+          index={lightbox.index}
+          onIndexChange={(next) =>
+            setLightbox((lb) => (lb ? { ...lb, index: next } : null))
+          }
+          onClose={() => setLightbox(null)}
+          showDownload
+        />
+      ) : null}
     </SiteSection>
   );
 }
 
-function FolderRow(props: {
-  folder: { id: string; name: string };
-  active: boolean;
-  count: number;
-  editable: boolean;
-  renaming: boolean;
-  renameValue: string;
-  onSelect: () => void;
-  onRenameStart: () => void;
-  onRenameChange: (v: string) => void;
-  onRenameSave: () => void;
-  onRenameCancel: () => void;
-  onDelete: () => void;
-  canDelete: boolean;
-}) {
-  const {
-    folder,
-    active,
-    count,
-    editable,
-    renaming,
-    renameValue,
-    onSelect,
-    onRenameStart,
-    onRenameChange,
-    onRenameSave,
-    onRenameCancel,
-    onDelete,
-    canDelete,
-  } = props;
-
-  return (
-    <div className="site-3d-folder-row" data-active={active}>
-      {renaming ? (
-        <FolderRenameInline
-          value={renameValue}
-          onChange={onRenameChange}
-          onSave={onRenameSave}
-          onCancel={onRenameCancel}
-        />
-      ) : (
-        <>
-          <button type="button" className="site-3d-folder-btn" onClick={onSelect}>
-            <span>{folder.name}</span>
-            <span className="site-3d-folder-count">{count}</span>
-          </button>
-          {editable ? (
-            <span className="site-3d-folder-actions">
-              <button type="button" onClick={onRenameStart} aria-label="Rename folder">
-                <Pencil size={13} />
-              </button>
-              {canDelete ? (
-                <button type="button" onClick={onDelete} aria-label="Delete folder">
-                  <Trash2 size={13} />
-                </button>
-              ) : null}
-            </span>
-          ) : null}
-        </>
-      )}
-    </div>
-  );
-}
-
-function FolderRenameInline({
-  value,
-  onChange,
-  onSave,
-  onCancel,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  onSave: () => void;
-  onCancel: () => void;
-}) {
-  return (
-    <div className="site-3d-folder-rename">
-      <SiteInput value={value} onChange={(e) => onChange(e.target.value)} />
-      <SiteButton type="button" variant="accent" onClick={onSave}>
-        Save
-      </SiteButton>
-      <SiteButton type="button" variant="ghost" onClick={onCancel}>
-        Cancel
-      </SiteButton>
-    </div>
-  );
-}
-
-function ImageTile({
-  image,
-  editable,
-  isOverview,
-  published,
+function HostFolderTabs({
   folders,
-  currentFolderId,
+  selectedFolderId,
+  counts,
+  editable,
+  renamingFolderId,
+  renameValue,
+  newFolderName,
+  onSelectFolder,
+  onRenameStart,
+  onRenameChange,
+  onRenameSave,
+  onRenameCancel,
+  onDeleteFolder,
+  canDeleteFolder,
+  onNewFolderNameChange,
+  onCreateFolder,
+}: {
+  folders: Project3DFolder[];
+  selectedFolderId: string;
+  counts: Record<string, number>;
+  editable: boolean;
+  renamingFolderId: string | null;
+  renameValue: string;
+  newFolderName: string;
+  onSelectFolder: (id: string) => void;
+  onRenameStart: (id: string, name: string) => void;
+  onRenameChange: (v: string) => void;
+  onRenameSave: (folderId: string) => void;
+  onRenameCancel: () => void;
+  onDeleteFolder: (folderId: string) => void;
+  canDeleteFolder: boolean;
+  onNewFolderNameChange: (v: string) => void;
+  onCreateFolder: (e: FormEvent) => void;
+}) {
+  return (
+    <div className="site-3d-folder-tabs-wrap">
+      <div className="site-3d-folder-tabs" role="tablist">
+        {folders.map((folder) => {
+          const active = folder.id === selectedFolderId;
+          if (renamingFolderId === folder.id) {
+            return (
+              <div key={folder.id} className="site-3d-folder-tab-rename">
+                <SiteInput
+                  value={renameValue}
+                  onChange={(e) => onRenameChange(e.target.value)}
+                />
+                <SiteButton
+                  type="button"
+                  variant="accent"
+                  onClick={() => onRenameSave(folder.id)}
+                >
+                  Save
+                </SiteButton>
+                <SiteButton type="button" variant="ghost" onClick={onRenameCancel}>
+                  Cancel
+                </SiteButton>
+              </div>
+            );
+          }
+          return (
+            <div
+              key={folder.id}
+              className="site-3d-folder-tab"
+              data-active={active}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onSelectFolder(folder.id)}
+              >
+                <span>{folder.name}</span>
+                <span className="site-3d-folder-count">{counts[folder.id] || 0}</span>
+              </button>
+              {editable && active ? (
+                <span className="site-3d-folder-tab-tools">
+                  <button
+                    type="button"
+                    title="Rename folder"
+                    onClick={() => onRenameStart(folder.id, folder.name)}
+                  >
+                    <Pencil size={14} strokeWidth={2} />
+                  </button>
+                  {canDeleteFolder ? (
+                    <button
+                      type="button"
+                      title="Delete folder"
+                      onClick={() => onDeleteFolder(folder.id)}
+                    >
+                      <Trash2 size={14} strokeWidth={2} />
+                    </button>
+                  ) : null}
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      {editable ? (
+        <form onSubmit={onCreateFolder} className="site-3d-new-folder-inline">
+          <SiteInput
+            placeholder="New folder"
+            value={newFolderName}
+            onChange={(e) => onNewFolderNameChange(e.target.value)}
+          />
+          <SiteButton type="submit" variant="ghost" title="Add folder">
+            <FolderPlus size={16} strokeWidth={2} />
+          </SiteButton>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
+function ClientFolderGallery({
+  folders,
+  normalized,
+  overviewId,
+  expanded,
+  onToggleFolder,
+  publishedCountInFolder,
+  onOpenLightbox,
+}: {
+  folders: Project3DFolder[];
+  normalized: ReturnType<typeof normalizeProject3dState>;
+  overviewId?: string;
+  expanded: Record<string, boolean>;
+  onToggleFolder: (id: string) => void;
+  publishedCountInFolder: (folderId: string) => number;
+  onOpenLightbox: (images: Project3DImage[], imageId: string) => void;
+}) {
+  if (!folders.length) {
+    return <p className="site-3d-empty">No published 3D images yet.</p>;
+  }
+  return (
+    <div className="site-3d-client-folders">
+      {folders.map((folder) => {
+        const images = imagesInFolder(normalized.images3d || [], folder.id).filter(
+          is3dImagePublished,
+        );
+        const count = publishedCountInFolder(folder.id);
+        const isOpen = Boolean(expanded[folder.id]);
+        return (
+          <div key={folder.id} className="site-3d-client-folder">
+            <button
+              type="button"
+              className="site-3d-client-folder-trigger"
+              onClick={() => onToggleFolder(folder.id)}
+              aria-expanded={isOpen}
+            >
+              {isOpen ? (
+                <ChevronDown size={16} strokeWidth={2} />
+              ) : (
+                <ChevronRight size={16} strokeWidth={2} />
+              )}
+              <span className="site-3d-client-folder-name">{folder.name}</span>
+              <span className="site-3d-folder-count">{count}</span>
+            </button>
+            {isOpen ? (
+              <ImageGalleryGrid
+                images={images}
+                editable={false}
+                overviewId={overviewId}
+                folders={[]}
+                moveMenuImageId={null}
+                onMoveMenuToggle={() => {}}
+                progress={{}}
+                onOpenLightbox={(id) => onOpenLightbox(images, id)}
+                onSetOverview={async () => {}}
+                onTogglePublish={async () => {}}
+                onMove={async () => {}}
+                onRemove={async () => {}}
+                clientActionsOnly
+              />
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ImageGalleryGrid({
+  images,
+  editable,
+  overviewId,
+  folders,
+  moveMenuImageId,
+  onMoveMenuToggle,
+  progress,
+  onOpenLightbox,
   onSetOverview,
   onTogglePublish,
   onMove,
   onRemove,
-  progress,
+  clientActionsOnly,
 }: {
-  image: {
-    id: string;
-    fileName: string;
-    downloadUrl: string;
-    folderId?: string;
-  };
+  images: Project3DImage[];
   editable: boolean;
+  overviewId?: string;
+  folders: Project3DFolder[];
+  moveMenuImageId: string | null;
+  onMoveMenuToggle: (id: string | null) => void;
+  progress: Record<string, number>;
+  onOpenLightbox: (imageId: string) => void;
+  onSetOverview: (imageId: string) => Promise<void>;
+  onTogglePublish: (imageId: string, publish: boolean) => Promise<void>;
+  onMove: (imageId: string, folderId: string) => Promise<void>;
+  onRemove: (imageId: string) => Promise<void>;
+  clientActionsOnly: boolean;
+}) {
+  if (!images.length) return null;
+  return (
+    <div className="site-3d-grid site-3d-grid--gallery">
+      {images.map((image) => (
+        <ImageCard
+          key={image.id}
+          image={image}
+          isOverview={image.id === overviewId}
+          published={is3dImagePublished(image)}
+          editable={editable}
+          clientActionsOnly={clientActionsOnly}
+          folders={folders}
+          moveMenuOpen={moveMenuImageId === image.id}
+          onMoveMenuToggle={() =>
+            onMoveMenuToggle(moveMenuImageId === image.id ? null : image.id)
+          }
+          progress={progress[image.fileName]}
+          onPreview={() => onOpenLightbox(image.id)}
+          onSetOverview={() => onSetOverview(image.id)}
+          onTogglePublish={(pub) => onTogglePublish(image.id, pub)}
+          onMove={(folderId) => onMove(image.id, folderId)}
+          onRemove={() => onRemove(image.id)}
+        />
+      ))}
+    </div>
+  );
+}
+
+function ImageCard({
+  image,
+  isOverview,
+  published,
+  editable,
+  clientActionsOnly,
+  folders,
+  moveMenuOpen,
+  onMoveMenuToggle,
+  progress,
+  onPreview,
+  onSetOverview,
+  onTogglePublish,
+  onMove,
+  onRemove,
+}: {
+  image: Project3DImage;
   isOverview: boolean;
   published: boolean;
-  folders: { id: string; name: string }[];
-  currentFolderId: string;
+  editable: boolean;
+  clientActionsOnly: boolean;
+  folders: Project3DFolder[];
+  moveMenuOpen: boolean;
+  onMoveMenuToggle: () => void;
+  progress?: number;
+  onPreview: () => void;
   onSetOverview: () => void;
   onTogglePublish: (publish: boolean) => void;
   onMove: (folderId: string) => void;
   onRemove: () => void;
-  progress?: number;
 }) {
+  const moveRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!moveMenuOpen) return;
+    const onDoc = (e: MouseEvent) => {
+      if (moveRef.current && !moveRef.current.contains(e.target as Node)) {
+        onMoveMenuToggle();
+      }
+    };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  }, [moveMenuOpen, onMoveMenuToggle]);
+
   return (
-    <div className="site-3d-tile-wrap">
-      <div className="site-3d-tile" data-selected={isOverview}>
+    <div className="site-3d-card">
+      <button
+        type="button"
+        className="site-3d-card-thumb"
+        onClick={onPreview}
+        aria-label={`Preview ${image.fileName}`}
+      >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={image.downloadUrl} alt={image.fileName} />
-        {isOverview ? (
-          <span className="site-3d-selected-badge">Overview</span>
-        ) : null}
+        <div className="site-3d-card-badges">
+          {!clientActionsOnly ? (
+            published ? (
+              <span className="site-3d-corner-badge" data-kind="published">
+                Published
+              </span>
+            ) : (
+              <span className="site-3d-corner-badge" data-kind="private">
+                Private
+              </span>
+            )
+          ) : null}
+          {isOverview ? (
+            <span className="site-3d-corner-badge" data-kind="overview">
+              Overview
+            </span>
+          ) : null}
+        </div>
         {progress != null ? (
           <div className="site-upload-preview-progress">
             <i style={{ width: `${progress}%` }} />
           </div>
         ) : null}
-      </div>
-      <PubStatusBadges published={published} isOverview={isOverview} />
-      {editable ? (
-        <ImageTileToolbar
-          folders={folders}
-          currentFolderId={currentFolderId}
-          published={published}
-          onSetOverview={onSetOverview}
-          onTogglePublish={onTogglePublish}
-          onMove={onMove}
-          onRemove={onRemove}
-        />
-      ) : null}
-    </div>
-  );
-}
+      </button>
 
-function PubStatusBadges({
-  published,
-  isOverview,
-}: {
-  published: boolean;
-  isOverview: boolean;
-}) {
-  return (
-    <div className="site-3d-status-badges">
-      <span
-        className="site-3d-pub-badge"
-        data-published={published ? "true" : "false"}
-      >
-        {published ? "Published" : "Private"}
-      </span>
-      {isOverview ? (
-        <span className="site-3d-pub-badge" data-overview="true">
-          Hero
-        </span>
+      {editable && !clientActionsOnly ? (
+        <div className="site-3d-card-toolbar">
+          <button
+            type="button"
+            className="site-3d-icon-btn"
+            data-active={isOverview}
+            title="Set as overview"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSetOverview();
+            }}
+          >
+            <Star
+              size={16}
+              strokeWidth={2}
+              fill={isOverview ? "currentColor" : "none"}
+            />
+          </button>
+          <button
+            type="button"
+            className="site-3d-icon-btn"
+            data-published={published ? "true" : "false"}
+            title={published ? "Unpublish" : "Publish"}
+            onClick={(e) => {
+              e.stopPropagation();
+              onTogglePublish(!published);
+            }}
+          >
+            {published ? (
+              <Eye size={16} strokeWidth={2} />
+            ) : (
+              <EyeOff size={16} strokeWidth={2} />
+            )}
+          </button>
+          <div className="site-3d-move-wrap" ref={moveRef}>
+            <button
+              type="button"
+              className="site-3d-icon-btn"
+              title="Move to folder"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMoveMenuToggle();
+              }}
+            >
+              <Folder size={16} strokeWidth={2} />
+            </button>
+            {moveMenuOpen ? (
+              <div className="site-3d-move-menu" role="menu">
+                {folders.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => onMove(f.id)}
+                  >
+                    {f.name}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            className="site-3d-icon-btn"
+            title="Download"
+            onClick={(e) => {
+              e.stopPropagation();
+              void downloadProject3dImage(image);
+            }}
+          >
+            <Download size={16} strokeWidth={2} />
+          </button>
+          <button
+            type="button"
+            className="site-3d-icon-btn site-3d-icon-btn--danger"
+            title="Delete"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemove();
+            }}
+          >
+            <Trash2 size={16} strokeWidth={2} />
+          </button>
+        </div>
+      ) : clientActionsOnly ? (
+        <div className="site-3d-card-toolbar site-3d-card-toolbar--client">
+          <button
+            type="button"
+            className="site-3d-icon-btn"
+            title="Download"
+            onClick={(e) => {
+              e.stopPropagation();
+              void downloadProject3dImage(image);
+            }}
+          >
+            <Download size={16} strokeWidth={2} />
+          </button>
+        </div>
       ) : null}
-    </div>
-  );
-}
-
-function ImageTileToolbar({
-  folders,
-  currentFolderId,
-  published,
-  onSetOverview,
-  onTogglePublish,
-  onMove,
-  onRemove,
-}: {
-  folders: { id: string; name: string }[];
-  currentFolderId: string;
-  published: boolean;
-  onSetOverview: () => void;
-  onTogglePublish: (publish: boolean) => void;
-  onMove: (folderId: string) => void;
-  onRemove: () => void;
-}) {
-  return (
-    <div className="site-3d-tile-actions">
-      <SiteButton type="button" variant="ghost" onClick={onSetOverview}>
-        Set as overview
-      </SiteButton>
-      <SiteButton
-        type="button"
-        variant={published ? "ghost" : "accent"}
-        onClick={() => onTogglePublish(!published)}
-      >
-        {published ? "Unpublish" : "Publish"}
-      </SiteButton>
-      <label className="site-3d-move-select">
-        <span className="sr-only">Move to folder</span>
-        <select
-          value={currentFolderId}
-          onChange={(e) => {
-            if (e.target.value !== currentFolderId) onMove(e.target.value);
-          }}
-        >
-          {folders.map((f) => (
-            <option key={f.id} value={f.id}>
-              Move to {f.name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <SiteButton type="button" variant="ghost" onClick={onRemove}>
-        <Trash2 size={14} />
-      </SiteButton>
     </div>
   );
 }

@@ -22,7 +22,10 @@ import { JournalComposer } from "@/components/progress/journal-composer";
 import { ManageStagesDialog } from "@/components/progress/manage-stages";
 import { MonthWorkCalendar } from "@/components/progress/month-calendar";
 import { Overview3DPanel } from "@/components/progress/overview-3d";
-import { getOverviewDisplayImage } from "@/lib/project-3d";
+import {
+  getOverviewDisplayImage,
+  projectForClientPortal,
+} from "@/lib/project-3d";
 import {
   ProjectChrome,
   ProjectChromeActions,
@@ -391,6 +394,11 @@ export default function ProjectDetailsPage() {
     if (isClientMember && tab === "settings") setTab("overview");
   }, [isClientMember, tab]);
 
+  const project3dDisplay = useMemo(() => {
+    if (!project || !isClientMember) return project;
+    return projectForClientPortal(project);
+  }, [isClientMember, project]);
+
   if (loading) return <SiteSpinner />;
   if (!project) {
     return <p style={{ color: "var(--site-text-secondary)" }}>Project not found.</p>;
@@ -443,10 +451,18 @@ export default function ProjectDetailsPage() {
           {/* 2. Hero + 3. Summary */}
           <div className="site-hero-panel">
             <div className="site-hero-visual">
-              {getOverviewDisplayImage(project) ? (
+              {getOverviewDisplayImage(
+                project,
+                isClientMember ? "client" : "staff",
+              ) ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={getOverviewDisplayImage(project) || undefined}
+                  src={
+                    getOverviewDisplayImage(
+                      project,
+                      isClientMember ? "client" : "staff",
+                    ) || undefined
+                  }
                   alt={getProjectDisplayTitle(project)}
                 />
               ) : null}
@@ -486,8 +502,9 @@ export default function ProjectDetailsPage() {
 
           {/* 3D view */}
           <Overview3DPanel
-            project={project}
-            editable={canEditSettings}
+            project={project3dDisplay || project}
+            editable={canEditSettings && !isClientMember}
+            clientView={isClientMember}
             onUpdated={setProject}
           />
 
