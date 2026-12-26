@@ -65,12 +65,8 @@ async function resolveShareTarget(input: {
     );
     try {
       const existing = await getAdminAuth().getUserByEmail(normalized);
-      if (existing) {
-        throw new ProjectAccessError(
-          "This email already has a SiteLedger account. Use another email or share with the client's existing login.",
-          409,
-          "email_exists",
-        );
+      if (existing?.uid) {
+        await reclaimAuthEmailForAccessClient(existing);
       }
     } catch (err) {
       if (err instanceof ProjectAccessError) throw err;
@@ -401,6 +397,115 @@ export async function shareProjectAccess(input: {
   };
 }
 
+function isAccessProvisionedMember(
+  memberData: Record<string, unknown>,
+  accountData: Record<string, unknown> | undefined,
+): boolean {
+  if (accountData?.accountSource === "access_provisioned") return true;
+  return (
+    memberData.source === "access_temporary_password" &&
+    String(memberData.memberType || "") === "CLIENT"
+  );
+}
+
+async function otherActiveMembershipExists(
+  uid: string,
+  currentMemberPath: string,
+): Promise<boolean> {
+  const db = getAdminDb();
+  const snap = await db
+    .collectionGroup("members")
+    .where("uid", "==", uid)
+    .get();
+  return snap.docs.some(
+    (doc) =>
+      doc.ref.path !== currentMemberPath &&
+      String(doc.data()?.status || "") === "ACTIVE",
+  );
+}
+
+async function deleteAuthUserBestEffort(uid: string) {
+  try {
+    await getAdminAuth().deleteUser(uid);
+  } catch (err) {
+    const code =
+      typeof err === "object" && err && "code" in err
+        ? String((err as { code?: string }).code || "")
+        : "";
+    if (code === "auth/user-not-found") return;
+    throw err;
+  }
+}
+
+/** True when an Auth user may be replaced for a fresh Access client provision. */
+async function canReclaimAuthForAccessClient(uid: string): Promise<boolean> {
+  const db = getAdminDb();
+  const profileSnap = await db.doc(`users/${uid}`).get();
+  const profile = profileSnap.exists
+    ? (profileSnap.data() as Record<string, unknown>)
+    : undefined;
+
+  if (profile) {
+    const source = String(profile.accountSource || "");
+    if (source === "self_signup" || source === "admin_created") {
+      return false;
+    }
+    if (
+      source !== "access_provisioned" &&
+      profile.onboardingComplete === true &&
+      profile.deleted !== true
+    ) {
+      return false;
+    }
+  }
+
+  const membersSnap = await db
+    .collectionGroup("members")
+    .where("uid", "==", uid)
+    .get();
+  const hasActive = membersSnap.docs.some(
+    (doc) => String(doc.data()?.status || "") === "ACTIVE",
+  );
+  return !hasActive;
+}
+
+async function purgeStaleAccessClientRecords(uid: string) {
+  const db = getAdminDb();
+  const membersSnap = await db
+    .collectionGroup("members")
+    .where("uid", "==", uid)
+    .get();
+
+  const workspaces = new Set<string>();
+  const batch = db.batch();
+  for (const doc of membersSnap.docs) {
+    batch.delete(doc.ref);
+    const parts = doc.ref.path.split("/");
+    if (parts[0] === "companies" && parts[1]) workspaces.add(parts[1]);
+  }
+  for (const workspaceId of workspaces) {
+    const companyUserRef = db.doc(`companies/${workspaceId}/users/${uid}`);
+    const snap = await companyUserRef.get();
+    if (snap.exists) batch.delete(companyUserRef);
+  }
+  const accountRef = db.doc(`users/${uid}`);
+  const accountSnap = await accountRef.get();
+  if (accountSnap.exists) batch.delete(accountRef);
+  await batch.commit();
+}
+
+async function reclaimAuthEmailForAccessClient(existing: { uid: string }) {
+  if (!(await canReclaimAuthForAccessClient(existing.uid))) {
+    throw new ProjectAccessError(
+      "This email already has a SiteLedger account. Use another email or share with the client's existing login.",
+      409,
+      "email_exists",
+    );
+  }
+  await purgeStaleAccessClientRecords(existing.uid);
+  await deleteAuthUserBestEffort(existing.uid);
+}
+
 /**
  * Immediately revoke every project access reference for a member.
  */
@@ -449,18 +554,29 @@ export async function revokeProjectAccess(input: {
     companyUserRef.get(),
     accountRef.get(),
   ]);
+  const accountData = accountSnap.exists
+    ? (accountSnap.data() as Record<string, unknown>)
+    : undefined;
+
+  const purgeAccessProvisioned =
+    isAccessProvisionedMember(memberData, accountData) &&
+    !(await otherActiveMembershipExists(uid, memberRef.path));
 
   const batch = db.batch();
-  batch.set(
-    memberRef,
-    {
-      status: "REMOVED",
-      updatedAt: FieldValue.serverTimestamp(),
-      revokedAt: now,
-      revokedBy: input.actorUid,
-    },
-    { merge: true },
-  );
+  if (purgeAccessProvisioned) {
+    batch.delete(memberRef);
+  } else {
+    batch.set(
+      memberRef,
+      {
+        status: "REMOVED",
+        updatedAt: FieldValue.serverTimestamp(),
+        revokedAt: now,
+        revokedBy: input.actorUid,
+      },
+      { merge: true },
+    );
+  }
   batch.set(
     db.doc(`companies/${workspaceId}/projects/${projectId}`),
     {
@@ -471,7 +587,14 @@ export async function revokeProjectAccess(input: {
     { merge: true },
   );
 
-  if (companyUserSnap.exists) {
+  if (purgeAccessProvisioned) {
+    if (companyUserSnap.exists) {
+      batch.delete(companyUserRef);
+    }
+    if (accountSnap.exists) {
+      batch.delete(accountRef);
+    }
+  } else if (companyUserSnap.exists) {
     const projectIds = Array.isArray(companyUserSnap.data()?.projectIds)
       ? (companyUserSnap.data()?.projectIds as string[]).filter(
           (id) => id !== projectId,
@@ -521,14 +644,23 @@ export async function revokeProjectAccess(input: {
 
   await batch.commit();
 
+  if (purgeAccessProvisioned) {
+    await deleteAuthUserBestEffort(uid);
+  }
+
   await writeAuditEvent({
     workspaceId,
     projectId,
     action: "PROJECT_MEMBER_REMOVED",
     performedBy: input.actorUid,
     affectedUserId: uid,
-    newValue: { source: "direct_unshare" },
+    newValue: purgeAccessProvisioned
+      ? { source: "access_provisioned_purged" }
+      : { source: "direct_unshare" },
   });
 
-  return { ok: true as const };
+  return {
+    ok: true as const,
+    accessProvisionedPurged: purgeAccessProvisioned,
+  };
 }

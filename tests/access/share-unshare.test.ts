@@ -55,8 +55,29 @@ function fakeDoc(path: string) {
 function fakeDb() {
   return {
     doc: (path: string) => fakeDoc(path),
+    collectionGroup: (collectionId: string) => ({
+      where: (field: string, _op: string, value: unknown) => ({
+        get: async () => {
+          const docs: Array<{
+            ref: { path: string };
+            data: () => Record<string, unknown> | undefined;
+          }> = [];
+          for (const [path, data] of store.entries()) {
+            if (!path.includes(`/${collectionId}/`) || !data) continue;
+            if (field === "uid" && data.uid === value) {
+              docs.push({
+                ref: { path },
+                data: () => data,
+              });
+            }
+          }
+          return { docs, empty: docs.length === 0 };
+        },
+      }),
+    }),
     batch: () => {
       const queued: Array<{ path: string; data: Record<string, unknown> }> = [];
+      const deletes: string[] = [];
       return {
         set: (
           ref: { path: string },
@@ -65,8 +86,12 @@ function fakeDb() {
         ) => {
           queued.push({ path: ref.path, data });
         },
+        delete: (ref: { path: string }) => {
+          deletes.push(ref.path);
+        },
         commit: async () => {
           for (const op of queued) applyMerge(op.path, op.data);
+          for (const path of deletes) store.delete(path);
         },
       };
     },
@@ -105,6 +130,15 @@ vi.mock("@/lib/firebase-admin", () => ({
       };
       authUsers.set(email, record);
       return record;
+    },
+    deleteUser: async (uid: string) => {
+      for (const [email, user] of authUsers.entries()) {
+        if (user.uid === uid) {
+          authUsers.delete(email);
+          return;
+        }
+      }
+      throw Object.assign(new Error("no user"), { code: "auth/user-not-found" });
     },
   }),
 }));
@@ -245,6 +279,20 @@ describe("shareProjectAccess", () => {
     expect(account?.projectIds).toContain(PROJECT);
   });
 
+  it("reclaims an orphan Auth user when Firestore was deleted but Authentication remains", async () => {
+    registerAuthUser("orphan-client", "homeowner@example.com");
+    const result = await shareProjectAccess({
+      actorUid: CREATOR,
+      workspaceId: WORKSPACE,
+      projectId: PROJECT,
+      email: "homeowner@example.com",
+      inviteType: "CLIENT",
+      temporaryPassword: "temp-pass-1",
+    });
+    expect(result.provisionedWithTemporaryPassword).toBe(true);
+    expect(result.uid).toBeTruthy();
+  });
+
   it("creates a new client with temporary password and mustChangePassword flags", async () => {
     const result = await shareProjectAccess({
       actorUid: CREATOR,
@@ -356,5 +404,42 @@ describe("revokeProjectAccess (Unshare)", () => {
     const account = store.get(`users/colleague-1`);
     expect(account?.projectIds).not.toContain(PROJECT);
     expect(account?.sharedWorkspaceIds).not.toContain(WORKSPACE);
+  });
+
+  it("purges access-provisioned clients (Auth + Firestore) when removing their only project", async () => {
+    const result = await shareProjectAccess({
+      actorUid: CREATOR,
+      workspaceId: WORKSPACE,
+      projectId: PROJECT,
+      email: "homeowner@example.com",
+      inviteType: "CLIENT",
+      temporaryPassword: "temp-pass-1",
+    });
+    const uid = result.uid;
+
+    const revokeResult = await revokeProjectAccess({
+      actorUid: CREATOR,
+      workspaceId: WORKSPACE,
+      projectId: PROJECT,
+      uid,
+    });
+    expect(revokeResult.accessProvisionedPurged).toBe(true);
+
+    expect(
+      store.get(`companies/${WORKSPACE}/projects/${PROJECT}/members/${uid}`),
+    ).toBeUndefined();
+    expect(store.get(`users/${uid}`)).toBeUndefined();
+    expect(store.get(`companies/${WORKSPACE}/users/${uid}`)).toBeUndefined();
+    expect(authUsers.has("homeowner@example.com")).toBe(false);
+
+    const reshared = await shareProjectAccess({
+      actorUid: CREATOR,
+      workspaceId: WORKSPACE,
+      projectId: PROJECT,
+      email: "homeowner@example.com",
+      inviteType: "CLIENT",
+      temporaryPassword: "temp-pass-2",
+    });
+    expect(reshared.uid).toBeTruthy();
   });
 });

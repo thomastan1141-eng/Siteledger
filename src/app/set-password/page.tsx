@@ -15,7 +15,6 @@ import { clearMustChangePasswordFlag } from "@/lib/services/invites";
 import {
   changePasswordWithReauth,
   friendlyPasswordChangeError,
-  PASSWORD_REQUIREMENTS,
   validatePasswordChange,
 } from "@/lib/password";
 
@@ -141,18 +140,6 @@ export default function SetPasswordPage() {
               {show ? "Hide" : "Show"}
             </SiteButton>
           </div>
-          <ul
-            style={{
-              margin: "8px 0 0",
-              paddingLeft: 18,
-              fontSize: 12,
-              color: "var(--site-text-secondary)",
-            }}
-          >
-            {PASSWORD_REQUIREMENTS.map((item) => (
-              <li key={item}>{item}</li>
-            ))}
-          </ul>
         </SiteField>
         <SiteField label="Confirm new password">
           <SiteInput
@@ -164,6 +151,15 @@ export default function SetPasswordPage() {
             minLength={6}
             disabled={busy}
           />
+          <p
+            style={{
+              margin: "8px 0 0",
+              fontSize: 12,
+              color: "var(--site-text-secondary)",
+            }}
+          >
+            At least 6 characters
+          </p>
         </SiteField>
         {error ? (
           <p style={{ color: "var(--site-danger)", fontSize: 14 }}>{error}</p>
