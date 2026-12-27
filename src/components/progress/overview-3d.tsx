@@ -42,11 +42,22 @@ import {
   downloadProject3dImage,
 } from "@/components/progress/overview-3d-lightbox";
 import {
+  InlineSaveFeedback,
+  useInlineSaveFeedback,
+} from "@/components/ui/inline-save-feedback";
+import {
   SiteButton,
   SiteField,
   SiteInput,
   SiteSection,
 } from "./primitives";
+import { useAuth } from "@/lib/auth-context";
+import {
+  patchFiles3dFromProject,
+  peekFiles3dSession,
+  setFiles3dFolder,
+  setFiles3dSession,
+} from "@/lib/cache/files-3d-session";
 
 export { getOverviewDisplayImage } from "@/lib/project-3d";
 
@@ -61,6 +72,8 @@ export function Overview3DPanel({
   clientView?: boolean;
   onUpdated?: (next: Project) => void;
 }) {
+  const { profile } = useAuth();
+  const uid = profile?.uid ?? "";
   const normalized = useMemo(
     () => normalizeProject3dState(project),
     [project],
@@ -88,6 +101,7 @@ export function Overview3DPanel({
   const [dragOver, setDragOver] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const linkSaveFeedback = useInlineSaveFeedback();
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [selectedFolderId, setSelectedFolderId] = useState(
     folders[0]?.id || DEFAULT_3D_FOLDER_ID,
@@ -120,9 +134,28 @@ export function Overview3DPanel({
   }, [project.tour3dUrl, project.tour3dLabel]);
 
   useEffect(() => {
+    if (!uid) return;
+    const hit = peekFiles3dSession(uid, project.id, clientView);
+    if (hit?.fresh && hit.entry.currentFolderId) {
+      const id = hit.entry.currentFolderId;
+      if (folders.some((f) => f.id === id)) {
+        setSelectedFolderId(id);
+        return;
+      }
+    }
     if (folders.some((f) => f.id === selectedFolderId)) return;
     setSelectedFolderId(folders[0]?.id || DEFAULT_3D_FOLDER_ID);
-  }, [folders, selectedFolderId]);
+  }, [folders, selectedFolderId, uid, project.id, clientView]);
+
+  useEffect(() => {
+    if (!uid) return;
+    setFiles3dSession(uid, project.id, clientView, project, selectedFolderId);
+  }, [uid, project, clientView, selectedFolderId]);
+
+  useEffect(() => {
+    if (!uid) return;
+    patchFiles3dFromProject(uid, project.id, clientView, project);
+  }, [uid, project, clientView]);
 
   useEffect(() => {
     if (!editable || clientView) return;
@@ -158,16 +191,32 @@ export function Overview3DPanel({
       setError("Enter a 3D link first.");
       return;
     }
+    const trimmedLink = link.trim();
+    const trimmedLabel = label.trim();
+    if (
+      trimmedLink === (project.tour3dUrl || "").trim() &&
+      trimmedLabel === (project.tour3dLabel || "").trim()
+    ) {
+      linkSaveFeedback.reportNoChanges();
+      return;
+    }
+    linkSaveFeedback.startSaving();
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      const next = await saveTour3dLink(project.id, link, label, workspaceId);
+      const next = await saveTour3dLink(
+        project.id,
+        trimmedLink,
+        trimmedLabel,
+        workspaceId,
+      );
       onUpdated?.(next);
+      linkSaveFeedback.reportSuccess();
       setEditingLink(false);
-      setMessage("3D link saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save link");
+      linkSaveFeedback.reportError();
     } finally {
       setBusy(false);
     }
@@ -266,10 +315,19 @@ export function Overview3DPanel({
                   onChange={(e) => setLabel(e.target.value)}
                 />
               </SiteField>
-              <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                <SiteButton type="submit" variant="accent" disabled={busy}>
-                  {busy ? "Saving…" : "Save 3D link"}
-                </SiteButton>
+              <div
+                style={{
+                  display: "flex",
+                  gap: 10,
+                  flexWrap: "wrap",
+                  alignItems: "flex-start",
+                }}
+              >
+                <InlineSaveFeedback visual={linkSaveFeedback.visual}>
+                  <SiteButton type="submit" variant="accent" disabled={busy}>
+                    {busy ? "Saving…" : "Save 3D link"}
+                  </SiteButton>
+                </InlineSaveFeedback>
                 {project.tour3dUrl ? (
                   <SiteButton
                     type="button"

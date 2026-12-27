@@ -20,7 +20,7 @@ import { MediaPaginationBar } from "@/components/progress/media-pagination-bar";
 import { ProgressTimeline } from "@/components/progress/timeline";
 import { JournalComposer } from "@/components/progress/journal-composer";
 import { ManageStagesDialog } from "@/components/progress/manage-stages";
-import { MonthWorkCalendar } from "@/components/progress/month-calendar";
+import { ProjectScheduleSection } from "@/components/progress/project-schedule-section";
 import { Overview3DPanel } from "@/components/progress/overview-3d";
 import {
   getOverviewDisplayImage,
@@ -42,20 +42,27 @@ import { usePageWidth } from "@/lib/page-width";
 import { getFirebaseAuth } from "@/lib/firebase";
 import { useMediaPage } from "@/lib/hooks/use-media-page";
 import {
-  fetchProjectResolve,
   markProjectCompleted,
   updateProject,
 } from "@/lib/services/projects";
-import { listSchedule, summarizeSchedule } from "@/lib/services/schedule";
 import {
-  groupJournalMediaPage,
-  listUpdates,
-} from "@/lib/services/updates";
+  loadProjectOverviewBundle,
+  peekProjectOverviewBundle,
+  type ProjectOverviewBundle,
+} from "@/lib/cache/cached-data";
+import { patchProjectOverviewBundle } from "@/lib/cache/project-overview-cache";
+import { invalidateScopedPrefix } from "@/lib/cache/scoped-fetch";
 import {
-  countMediaPages,
-  invalidateMediaPageCache,
-  listLatestMedia,
-} from "@/lib/services/media-pagination";
+  buildProjectSettingsPatch,
+  projectToSettingsForm,
+} from "@/lib/project-settings-save";
+import {
+  InlineSaveFeedback,
+  useInlineSaveFeedback,
+} from "@/components/ui/inline-save-feedback";
+import { summarizeSchedule } from "@/lib/services/schedule";
+import { groupJournalMediaPage } from "@/lib/services/updates";
+import { invalidateMediaPageCache } from "@/lib/services/media-pagination";
 import type {
   ColleaguePermissions,
   DailyUpdate,
@@ -93,6 +100,7 @@ export default function ProjectDetailsPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { profile } = useAuth();
+  const settingsSaveFeedback = useInlineSaveFeedback();
   const [project, setProject] = useState<Project | null>(null);
   // USER-scoped access hints from the server resolver — creator OR ACTIVE
   // membership only. Never derived from users/{uid}.role or workspace admin.
@@ -162,41 +170,34 @@ export default function ProjectDetailsPage() {
     allowClientDownload: false,
   });
 
-  async function reload() {
+  function applyOverviewBundle(bundle: ProjectOverviewBundle) {
+    const resolved = bundle.resolved;
+    const p = resolved.project;
+    const memberType = resolved.memberType ?? null;
+    setAccess({
+      isOwner: Boolean(resolved.isOwner),
+      memberType,
+      permissionPreset: resolved.permissionPreset ?? null,
+      effectivePermissions: resolved.effectivePermissions ?? null,
+    });
+    setProject(p);
+    setEdit(projectToSettingsForm(p));
+    setSchedule(bundle.schedule);
+    setUpdates(bundle.updates);
+    setOverviewMedia(bundle.overviewMedia);
+    setPhotoCount(bundle.photoCount);
+    setVideoCount(bundle.videoCount);
+  }
+
+  async function reload(force?: boolean) {
+    if (!profile?.uid) return;
     try {
-      // Server-resolved: creator OR ACTIVE membership, using the Project's
-      // actual workspaceId — never the current USER's defaultWorkspaceId,
-      // which is wrong for a Project shared from another workspace.
-      const resolved = await fetchProjectResolve(id);
-      const p = resolved?.project ?? null;
-      const ws = resolved?.workspaceId;
-      const memberType = resolved?.memberType ?? null;
-      const clientOnly = memberType === "CLIENT";
-      setAccess({
-        isOwner: Boolean(resolved?.isOwner),
-        memberType,
-        permissionPreset: resolved?.permissionPreset ?? null,
-        effectivePermissions: resolved?.effectivePermissions ?? null,
-      });
-      // Resolve succeeded → keep the Project even if a subcollection list
-      // fails. CLIENT queries MUST use clientOnly so Rules never evaluate
-      // internal/non-clientVisible docs (which deny the whole list).
-      setProject(p);
-      if (p) {
-        setEdit({
-          clientName: p.clientName || "",
-          manager: getProjectManagerName(p),
-          address: p.address || "",
-          forecastCompletionDate: p.forecastCompletionDate || "",
-          contractCompletionDate: p.contractCompletionDate || "",
-          status: p.status,
-          forecastStatus: p.forecastStatus,
-          internalNotes: p.internalNotes || "",
-          allowStaffPublish: p.allowStaffPublish,
-          allowClientDownload: p.allowClientDownload,
-        });
-      }
-      if (!ws || !p) {
+      const bundle = await loadProjectOverviewBundle(
+        { uid: profile.uid, projectId: id },
+        { force },
+      );
+      if (!bundle?.resolved?.project) {
+        setProject(null);
         setSchedule([]);
         setUpdates([]);
         setOverviewMedia([]);
@@ -204,45 +205,7 @@ export default function ProjectDetailsPage() {
         setVideoCount(0);
         return;
       }
-      const clientOnlyReload = memberType === "CLIENT";
-      try {
-        const [s, u, latest, photos, videos] = await Promise.all([
-          listSchedule(id, { workspaceId: ws, clientOnly: clientOnlyReload }),
-          listUpdates(id, { workspaceId: ws, clientOnly: clientOnlyReload }),
-          listLatestMedia(
-            {
-              projectId: id,
-              workspaceId: ws,
-              clientOnly: clientOnlyReload,
-            },
-            8,
-          ),
-          countMediaPages({
-            projectId: id,
-            workspaceId: ws,
-            clientOnly: clientOnlyReload,
-            type: "photo",
-          }),
-          countMediaPages({
-            projectId: id,
-            workspaceId: ws,
-            clientOnly: clientOnlyReload,
-            type: "video",
-          }),
-        ]);
-        setSchedule(s);
-        setUpdates(u);
-        setOverviewMedia(latest);
-        setPhotoCount(photos.totalCount);
-        setVideoCount(videos.totalCount);
-      } catch (subErr) {
-        console.error("[project subcollection reload]", subErr);
-        setSchedule([]);
-        setUpdates([]);
-        setOverviewMedia([]);
-        setPhotoCount(0);
-        setVideoCount(0);
-      }
+      applyOverviewBundle(bundle);
     } catch (err) {
       console.error("[project reload]", err);
       setProject(null);
@@ -255,12 +218,18 @@ export default function ProjectDetailsPage() {
   }
 
   useEffect(() => {
-    // Data load for project shell — async setState in .then/.finally
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on id/workspace change
-    setLoading(true);
-    reload().finally(() => setLoading(false));
+    if (!profile?.uid) return;
+    const peek = peekProjectOverviewBundle(profile.uid, id);
+    if (peek?.resolved?.project) {
+      applyOverviewBundle(peek);
+      setLoading(false);
+    } else {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch on id change
+      setLoading(true);
+    }
+    void reload().finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [id, profile?.uid]);
 
   const summary = useMemo(() => summarizeSchedule(schedule), [schedule]);
   const isClientMember = access.memberType === "CLIENT";
@@ -359,21 +328,35 @@ export default function ProjectDetailsPage() {
 
   async function saveSettings(e: FormEvent) {
     e.preventDefault();
-    if (!project || !canEditSettings) return;
+    if (!project || !canEditSettings || saving) return;
+    const patch = buildProjectSettingsPatch(project, edit);
+    if (!patch) {
+      settingsSaveFeedback.reportNoChanges();
+      return;
+    }
+    settingsSaveFeedback.startSaving();
     setSaving(true);
     try {
-      setProject(
-        await updateProject(
-          project.id,
-          {
-            ...edit,
-            clientName: edit.clientName.trim(),
-            manager: edit.manager.trim(),
-            address: edit.address.trim(),
-          },
-          project.workspaceId,
-        ),
+      const updated = await updateProject(
+        project.id,
+        patch,
+        project.workspaceId,
       );
+      setProject(updated);
+      setEdit(projectToSettingsForm(updated));
+      if (profile?.uid) {
+        invalidateScopedPrefix(profile.uid, `resolve:${project.id}:`);
+        const bundle = peekProjectOverviewBundle(profile.uid, project.id);
+        if (bundle) {
+          patchProjectOverviewBundle(profile.uid, project.id, {
+            resolved: { ...bundle.resolved, project: updated },
+          });
+        }
+      }
+      settingsSaveFeedback.reportSuccess();
+    } catch (err) {
+      console.error("[saveSettings]", err);
+      settingsSaveFeedback.reportError();
     } finally {
       setSaving(false);
     }
@@ -399,7 +382,7 @@ export default function ProjectDetailsPage() {
     return projectForClientPortal(project);
   }, [isClientMember, project]);
 
-  if (loading) return <SiteSpinner />;
+  if (loading && !project) return <SiteSpinner />;
   if (!project) {
     return <p style={{ color: "var(--site-text-secondary)" }}>Project not found.</p>;
   }
@@ -508,83 +491,19 @@ export default function ProjectDetailsPage() {
             onUpdated={setProject}
           />
 
-          {/* 4. Project schedule — Timeline then Monthly calendar */}
-          <SiteSection
-            title="Project schedule"
-            description="Stage timeline from commence to target handover, plus the monthly work calendar."
-            action={
-              <div className="site-schedule-dates-inline">
-                <SiteField
-                  label="Project commence date"
-                  className="site-schedule-date-field"
-                >
-                  <SiteInput
-                    type="date"
-                    value={project.startDate || ""}
-                    disabled={!canEditSettings}
-                    onChange={async (e) => {
-                      if (!canEditSettings) return;
-                      const startDate = e.target.value;
-                      setProject(
-                        await updateProject(
-                          project.id,
-                          { startDate },
-                          project.workspaceId,
-                        ),
-                      );
-                    }}
-                  />
-                </SiteField>
-                <SiteField
-                  label="Target handover date"
-                  className="site-schedule-date-field"
-                >
-                  <SiteInput
-                    type="date"
-                    value={project.contractCompletionDate || ""}
-                    disabled={!canEditSettings}
-                    onChange={async (e) => {
-                      if (!canEditSettings) return;
-                      const contractCompletionDate = e.target.value;
-                      setProject(
-                        await updateProject(
-                          project.id,
-                          {
-                            contractCompletionDate,
-                            forecastCompletionDate:
-                              project.forecastCompletionDate ||
-                              contractCompletionDate,
-                          },
-                          project.workspaceId,
-                        ),
-                      );
-                    }}
-                  />
-                </SiteField>
-              </div>
-            }
-          >
-            <WeekTimeline
+          {profile?.uid ? (
+            <ProjectScheduleSection
+              uid={profile.uid}
               project={project}
-              stages={summary.ordered}
-              editable={canEditSchedule}
-              onChanged={setSchedule}
+              setProject={setProject}
+              schedule={schedule}
+              setSchedule={setSchedule}
+              summary={summary}
+              canEditSchedule={canEditSchedule}
+              canEditSettings={canEditSettings}
+              isClientMember={isClientMember}
             />
-            <div style={{ marginTop: 28 }}>
-              <h3 className="site-section-title">Monthly work calendar</h3>
-              <p className="site-section-desc">
-                Asia/Singapore dates. One work item by default; add up to four.
-                Does not change stage status or timeline dates.
-              </p>
-              <MonthWorkCalendar
-                projectId={project.id}
-                workspaceId={project.workspaceId}
-                stages={summary.ordered}
-                editable={canEditSchedule}
-                clientVisibleOnly={isClientMember}
-              />
-            </div>
-          </SiteSection>
+          ) : null}
 
           {/* 5. Stage snapshot */}
           <SiteSection
@@ -983,10 +902,20 @@ export default function ProjectDetailsPage() {
             </label>
           </div>
 
-          <div style={{ display: "flex", gap: 10, marginTop: 20, flexWrap: "wrap" }}>
-            <SiteButton type="submit" disabled={saving}>
-              {saving ? "Saving…" : "Save settings"}
-            </SiteButton>
+          <div
+            style={{
+              display: "flex",
+              gap: 10,
+              marginTop: 20,
+              flexWrap: "wrap",
+              alignItems: "flex-start",
+            }}
+          >
+            <InlineSaveFeedback visual={settingsSaveFeedback.visual}>
+              <SiteButton type="submit" disabled={saving}>
+                {saving ? "Saving…" : "Save settings"}
+              </SiteButton>
+            </InlineSaveFeedback>
             {canEditSettings && project.status !== "completed" ? (
               <SiteButton
                 type="button"

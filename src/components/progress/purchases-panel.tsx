@@ -2,6 +2,7 @@
 
 import {
   FormEvent,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -48,9 +49,6 @@ import {
   createPurchase,
   deletePurchase,
   duplicatePurchase,
-  exportPurchasesCsv,
-  listPurchases,
-  recalculatePurchaseTotals,
   removePurchasePhoto,
   resolvePurchaseCostTotals,
   summarizeCategory,
@@ -59,7 +57,26 @@ import {
   type PurchaseActor,
   type PurchaseInput,
 } from "@/lib/services/purchases";
-import { updateProject } from "@/lib/services/projects";
+import {
+  cachedListPurchases,
+  getRememberedPurchasesCategory,
+  invalidatePurchasesForProject,
+  peekCachedListPurchases,
+  setRememberedPurchasesCategory,
+  type PurchasesListKey,
+} from "@/lib/cache/cached-data";
+import { SiteSaveButton } from "@/components/ui/site-save-button";
+import {
+  InlineSaveFeedback,
+  useInlineSaveFeedback,
+} from "@/components/ui/inline-save-feedback";
+import { usePersistedDraft } from "@/lib/hooks/use-persisted-draft";
+import {
+  emptyPurchasesDraft,
+  flushPurchasesDraft,
+  mergeCategoryItems,
+  type PurchasesDraftState,
+} from "@/lib/purchases-persist-draft";
 import type {
   LightingSpecifications,
   Project,
@@ -86,7 +103,25 @@ const CATEGORIES: PurchaseCategory[] = [
   "BATHROOM_SANITARY",
 ];
 
-type SaveState = "" | "saving" | "saved" | "error";
+const purchasesDraftStore = new Map<string, PurchasesDraftState>();
+
+function purchasesDraftKey(uid: string, projectId: string) {
+  return `${uid}:${projectId}`;
+}
+
+function getPurchasesDraft(
+  uid: string,
+  projectId: string,
+  workspaceId: string,
+  rateBaseline: number,
+): PurchasesDraftState {
+  const key = purchasesDraftKey(uid, projectId);
+  const existing = purchasesDraftStore.get(key);
+  if (existing) return existing;
+  const created = emptyPurchasesDraft(projectId, workspaceId, rateBaseline);
+  purchasesDraftStore.set(key, created);
+  return created;
+}
 
 type PendingPhoto = {
   id: string;
@@ -204,15 +239,22 @@ export function PurchasesPanel({
   } | null;
 }) {
   const { profile } = useAuth();
-  const [category, setCategory] = useState<PurchaseCategory>("LIGHTING");
+  const remembered =
+    profile?.uid && project.id
+      ? getRememberedPurchasesCategory(profile.uid, project.id)
+      : undefined;
+  const [category, setCategory] = useState<PurchaseCategory>(
+    remembered || "LIGHTING",
+  );
   const [items, setItems] = useState<PurchaseItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<PurchaseItem | null>(null);
   const [gallery, setGallery] = useState<PurchaseItem | null>(null);
-  const [saveHint, setSaveHint] = useState<SaveState>("");
   const [error, setError] = useState("");
+  const [printPdfBusy, setPrintPdfBusy] = useState(false);
+  const purchaseSaveFeedback = useInlineSaveFeedback();
   const [rateDraft, setRateDraft] = useState(
     String(project.purchaseSettings?.rmbToSgdRate ?? DEFAULT_RMB_TO_SGD_RATE),
   );
@@ -244,33 +286,197 @@ export function PurchasesPanel({
   // Exchange-rate edits are Project-level settings — creator only, not a
   // global users/{uid}.role check. Firestore Rules re-enforce this on write.
   const canEditRate = !clientMode && isCreator;
+  const effectiveRate = rateDirty
+    ? parseMoney(rateDraft || String(rate))
+    : rate;
   const rateValue = rateDirty ? rateDraft : String(rate);
   const expandTable = !clientMode;
 
-  async function reload(active = category) {
-    const list = await listPurchases(project.id, {
-      category: active,
-      rmbToSgdRate: rate,
+  const purchasesParams = useMemo((): PurchasesListKey | null => {
+    if (!profile?.uid || !project.id || !purchaseWs) return null;
+    return {
+      projectId: project.id,
       workspaceId: purchaseWs,
+      category,
       clientOnly: clientMode,
       includePrivateCost: canManageAllPurchases,
+      rmbToSgdRate: effectiveRate,
+    };
+  }, [
+    profile?.uid,
+    project.id,
+    purchaseWs,
+    category,
+    clientMode,
+    canManageAllPurchases,
+    effectiveRate,
+  ]);
+
+  async function reload(active = category, force?: boolean) {
+    if (!profile?.uid || !purchasesParams) return [];
+    if (force) {
+      invalidatePurchasesForProject(profile.uid, project.id, purchaseWs);
+    }
+    const list = await cachedListPurchases(profile.uid, {
+      ...purchasesParams,
+      category: active,
     });
-    setItems(list);
+    if (profile?.uid && purchaseWs) {
+      const store = getPurchasesDraft(
+        profile.uid,
+        project.id,
+        purchaseWs,
+        rate,
+      );
+      setItems(mergeCategoryItems(list, store.patchesByCategory[active]));
+    } else {
+      setItems(list);
+    }
     return list;
   }
 
-  useEffect(() => {
-    let cancelled = false;
-    listPurchases(project.id, {
+  const persistPurchasesDraft = useCallback(
+    async (draft: PurchasesDraftState) => {
+      if (!profile?.uid || !purchaseActor || !purchaseWs) return;
+      if (rateDirty) {
+        draft.rateDirty = true;
+        draft.rateDraft = parseMoney(rateDraft || String(rate));
+      }
+      if (draft.rateDirty && draft.rateDraft <= 0) {
+        setError("Exchange rate must be greater than 0.");
+        throw new Error("Invalid exchange rate");
+      }
+      const store = getPurchasesDraft(
+        profile.uid,
+        project.id,
+        purchaseWs,
+        rate,
+      );
+      Object.assign(store, structuredClone(draft));
+      const { rate: savedRate } = await flushPurchasesDraft(
+        profile.uid,
+        store,
+        purchaseActor,
+      );
+      const cleared: PurchasesDraftState["patchesByCategory"] = {
+        LIGHTING: {},
+        KITCHEN_APPLIANCES: {},
+        BATHROOM_SANITARY: {},
+      };
+      draft.patchesByCategory = cleared;
+      draft.rateBaseline = savedRate;
+      draft.rateDraft = savedRate;
+      draft.rateDirty = false;
+      store.patchesByCategory = cleared;
+      store.rateBaseline = savedRate;
+      store.rateDraft = savedRate;
+      store.rateDirty = false;
+      setRateDirty(false);
+      setRateDraft(String(savedRate));
+      if (savedRate !== rate) {
+        onProjectUpdated?.({
+          ...project,
+          purchaseSettings: { rmbToSgdRate: savedRate },
+        });
+      }
+    },
+    [
+      profile?.uid,
+      purchaseActor,
+      purchaseWs,
+      project,
+      rate,
+      rateDirty,
+      rateDraft,
       category,
-      rmbToSgdRate: rate,
-      workspaceId: purchaseWs,
-      clientOnly: clientMode,
-      includePrivateCost: canManageAllPurchases,
-    })
+      onProjectUpdated,
+      purchasesParams,
+    ],
+  );
+
+  const {
+    saveUiState,
+    setBaseline,
+    updateDraft,
+    manualSave,
+    isDirty,
+  } = usePersistedDraft<PurchasesDraftState>({
+    enabled: Boolean(canManageAllPurchases && profile?.uid),
+    save: persistPurchasesDraft,
+    onManualSaveSuccess: () => purchaseSaveFeedback.reportSuccess(),
+    onManualSaveError: () => purchaseSaveFeedback.reportError(),
+  });
+
+  useEffect(() => {
+    if (!profile?.uid || !purchaseWs) return;
+    const store = getPurchasesDraft(
+      profile.uid,
+      project.id,
+      purchaseWs,
+      rate,
+    );
+    if (!store.rateDirty) {
+      store.rateBaseline = rate;
+      store.rateDraft = rate;
+    }
+    if (!isDirty()) setBaseline(structuredClone(store));
+  }, [project.id, rate, profile?.uid, purchaseWs, setBaseline, isDirty]);
+
+  const commitFocusedPurchaseField = useCallback(() => {
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active.closest(".site-purchases") &&
+      (active.tagName === "INPUT" || active.tagName === "TEXTAREA")
+    ) {
+      active.blur();
+    }
+  }, []);
+
+  const onToolbarSave = useCallback(() => {
+    const dirty = isDirty() || rateDirty;
+    if (!dirty) {
+      purchaseSaveFeedback.reportNoChanges();
+      return;
+    }
+    purchaseSaveFeedback.startSaving();
+    commitFocusedPurchaseField();
+    window.setTimeout(() => void manualSave(), 0);
+  }, [
+    commitFocusedPurchaseField,
+    isDirty,
+    manualSave,
+    purchaseSaveFeedback,
+    rateDirty,
+  ]);
+
+  useEffect(() => {
+    if (!profile?.uid || !purchasesParams) return;
+    setRememberedPurchasesCategory(profile.uid, project.id, category);
+    const cached = peekCachedListPurchases(profile.uid, purchasesParams);
+    if (cached?.length) {
+      const store = getPurchasesDraft(
+        profile.uid,
+        project.id,
+        purchaseWs,
+        rate,
+      );
+      setItems(mergeCategoryItems(cached, store.patchesByCategory[category]));
+      setLoading(false);
+    }
+    let cancelled = false;
+    void cachedListPurchases(profile.uid, purchasesParams)
       .then((list) => {
         if (cancelled) return;
-        setItems(list);
+        const store = getPurchasesDraft(
+          profile.uid,
+          project.id,
+          purchaseWs,
+          rate,
+        );
+        setItems(
+          mergeCategoryItems(list, store.patchesByCategory[category]),
+        );
         setLoading(false);
       })
       .catch(() => {
@@ -281,7 +487,7 @@ export function PurchasesPanel({
     return () => {
       cancelled = true;
     };
-  }, [project.id, category, rate, canManageAllPurchases, clientMode, purchaseWs]);
+  }, [profile?.uid, purchasesParams, category, project.id]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -293,8 +499,8 @@ export function PurchasesPanel({
   }, [items, search]);
 
   const summary = useMemo(
-    () => summarizeCategory(filtered, rate),
-    [filtered, rate],
+    () => summarizeCategory(filtered, effectiveRate),
+    [filtered, effectiveRate],
   );
   const showPrivateCost = canViewPrivatePurchaseCost(purchaseActor);
 
@@ -303,71 +509,73 @@ export function PurchasesPanel({
     return items.find((p) => p.id === gallery.id) ?? gallery;
   }, [gallery, items]);
 
-  function flash(state: SaveState) {
-    setSaveHint(state);
-    if (state === "saved") {
-      window.setTimeout(() => setSaveHint(""), 1200);
-    }
+  function patchItem(item: PurchaseItem, patch: Partial<PurchaseInput>) {
+    if (!purchaseActor || !profile?.uid || !purchaseWs) return;
+    const store = getPurchasesDraft(
+      profile.uid,
+      project.id,
+      purchaseWs,
+      rate,
+    );
+    store.patchesByCategory[category] = {
+      ...store.patchesByCategory[category],
+      [item.id]: {
+        ...store.patchesByCategory[category][item.id],
+        ...patch,
+      },
+    };
+    const merged = {
+      ...item,
+      ...store.patchesByCategory[category][item.id],
+    } as PurchaseItem;
+    setItems((prev) => prev.map((p) => (p.id === item.id ? merged : p)));
+    if (gallery?.id === item.id) setGallery(merged);
+    updateDraft(() => structuredClone(store));
   }
 
-  async function patchItem(item: PurchaseItem, patch: Partial<PurchaseInput>) {
-    if (!purchaseActor) return;
-    flash("saving");
-    try {
-      const next = await updatePurchase(
-        project.id,
-        item.id,
-        patch,
-        purchaseActor,
-        rate,
-        purchaseWs,
-      );
-      setItems((prev) => prev.map((p) => (p.id === next.id ? next : p)));
-      if (gallery?.id === next.id) setGallery(next);
-      flash("saved");
-    } catch (err) {
-      flash("error");
-      setError(err instanceof Error ? err.message : "Save failed");
-    }
+  function onRateInputChange(value: string) {
+    if (!canEditRate) return;
+    setRateDirty(true);
+    setRateDraft(value);
+    if (!profile?.uid || !purchaseWs) return;
+    const store = getPurchasesDraft(
+      profile.uid,
+      project.id,
+      purchaseWs,
+      rate,
+    );
+    store.rateDirty = true;
+    store.rateDraft = parseMoney(value || String(rate));
+    updateDraft(() => structuredClone(store));
   }
 
-  async function saveRate() {
-    if (!purchaseActor || !canEditRate) return;
-    const nextRate = parseMoney(rateDirty ? rateDraft : String(rate));
-    if (nextRate <= 0) {
-      setError("Exchange rate must be greater than 0.");
-      return;
-    }
-    flash("saving");
-    try {
-      const updated = await updateProject(
-        project.id,
-        { purchaseSettings: { rmbToSgdRate: nextRate } },
-        purchaseWs,
-      );
-      onProjectUpdated?.(updated);
-      await recalculatePurchaseTotals(project.id, nextRate, purchaseActor, purchaseWs);
-      setRateDirty(false);
-      await reload(category);
-      flash("saved");
-    } catch (err) {
-      flash("error");
-      setError(err instanceof Error ? err.message : "Rate save failed");
-    }
-  }
-
-  function downloadCsv() {
-    const csv = exportPurchasesCsv(filtered, {
-      includePrivateCost: showPrivateCost,
-      rmbToSgdRate: rate,
-    });
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `purchases-${category.toLowerCase()}-${project.id}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  async function onPrintPdf() {
+    if (printPdfBusy) return;
+    commitFocusedPurchaseField();
+    window.setTimeout(async () => {
+      if (!filtered.length) {
+        setError("No items in this category to print.");
+        return;
+      }
+      setPrintPdfBusy(true);
+      setError("");
+      try {
+        const { printPurchasesSchedulePdf } = await import(
+          "@/lib/purchases-print-pdf/print-purchases-schedule"
+        );
+        await printPurchasesSchedulePdf({
+          category,
+          project,
+          items: filtered,
+        });
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Could not generate PDF.",
+        );
+      } finally {
+        setPrintPdfBusy(false);
+      }
+    }, 0);
   }
 
   return (
@@ -385,15 +593,11 @@ export function PurchasesPanel({
               min={0}
               step="0.01"
               value={rateValue}
-              onChange={(e) => {
-                setRateDirty(true);
-                setRateDraft(e.target.value);
-              }}
-              onBlur={() => void saveRate()}
+              onChange={(e) => onRateInputChange(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
-                  void saveRate();
+                  (e.target as HTMLInputElement).blur();
                 }
               }}
             />
@@ -401,15 +605,6 @@ export function PurchasesPanel({
             <strong style={{ marginLeft: 8 }}>{rate}</strong>
           )}
         </label>
-        {saveHint ? (
-          <span className="site-purchase-save" data-state={saveHint}>
-            {saveHint === "saving"
-              ? "Saving…"
-              : saveHint === "saved"
-                ? "Saved"
-                : "Error"}
-          </span>
-        ) : null}
       </div>
 
       <div className="site-purchase-tabs" role="tablist">
@@ -442,7 +637,7 @@ export function PurchasesPanel({
             <span>Total Cost SGD {formatSgd(summary.totalCostSGD)}</span>
           </>
         ) : null}
-        <span>Rate {rate}</span>
+        <span>Rate {effectiveRate}</span>
       </div>
 
       <div className="site-purchase-toolbar">
@@ -454,8 +649,13 @@ export function PurchasesPanel({
             placeholder="Search item name or description…"
           />
         </div>
-        <SiteButton type="button" variant="ghost" onClick={downloadCsv}>
-          Export CSV
+        <SiteButton
+          type="button"
+          variant="accent"
+          disabled={printPdfBusy}
+          onClick={() => void onPrintPdf()}
+        >
+          {printPdfBusy ? "Generating..." : "Print PDF"}
         </SiteButton>
         {canManageAllPurchases ? (
           <SiteButton
@@ -468,6 +668,14 @@ export function PurchasesPanel({
           >
             <Plus size={16} /> Add item
           </SiteButton>
+        ) : null}
+        {canManageAllPurchases ? (
+          <SiteSaveButton
+            className="site-purchase-toolbar-save"
+            state={saveUiState}
+            feedback={purchaseSaveFeedback}
+            onSave={() => onToolbarSave()}
+          />
         ) : null}
       </div>
 
@@ -556,7 +764,7 @@ export function PurchasesPanel({
                         showPrivateCost={showPrivateCost}
                         canManageAll={canManageAllPurchases}
                         clientMode={clientMode}
-                        rate={rate}
+                        rate={effectiveRate}
                         onGallery={() => setGallery(item)}
                         onEdit={() => {
                           setEditing(item);
@@ -583,6 +791,18 @@ export function PurchasesPanel({
                             purchaseActor,
                             purchaseWs,
                           );
+                          if (profile?.uid && purchaseWs) {
+                            const store = getPurchasesDraft(
+                              profile.uid,
+                              project.id,
+                              purchaseWs,
+                              rate,
+                            );
+                            for (const cat of CATEGORIES) {
+                              delete store.patchesByCategory[cat][item.id];
+                            }
+                            updateDraft(() => structuredClone(store));
+                          }
                           await reload();
                         }}
                       />
@@ -689,7 +909,7 @@ export function PurchasesPanel({
       {formOpen ? (
         <PurchaseFormSheet
           category={category}
-          rate={rate}
+          rate={effectiveRate}
           user={purchaseActor}
           initial={editing}
           clientMode={clientMode}
@@ -756,6 +976,18 @@ export function PurchasesPanel({
                 }
               }
             }
+            if (profile?.uid && purchaseWs) {
+              const store = getPurchasesDraft(
+                profile.uid,
+                project.id,
+                purchaseWs,
+                rate,
+              );
+              for (const cat of CATEGORIES) {
+                delete store.patchesByCategory[cat][saved.id];
+              }
+              updateDraft(() => structuredClone(store));
+            }
             setFormOpen(false);
             setEditing(null);
             await reload();
@@ -771,7 +1003,7 @@ export function PurchasesPanel({
           showPrivateCost={showPrivateCost}
           projectId={project.id}
           workspaceId={purchaseWs}
-          rate={rate}
+          rate={effectiveRate}
           onClose={() => setGallery(null)}
           onChanged={async () => {
             const openId = galleryItem.id;
@@ -1159,7 +1391,6 @@ function PurchaseRow({
   // Clients never edit Purchase details or photos.
   const editable = canManageAll;
   const [menuOpen, setMenuOpen] = useState(false);
-  const [actionSaving, setActionSaving] = useState(false);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const isSgd = item.currency === "SGD";
   const live = calcPurchaseTotals({
@@ -1339,12 +1570,10 @@ function PurchaseRow({
               defaultValue={item.action || ""}
               key={`action-${item.id}-${item.action || ""}`}
               placeholder="Next action…"
-              onBlur={async (e) => {
+              onBlur={(e) => {
                 const action = e.target.value.trim();
                 if (action === (item.action || "")) return;
-                setActionSaving(true);
-                await onPatch({ action });
-                setActionSaving(false);
+                onPatch({ action });
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
@@ -1353,9 +1582,6 @@ function PurchaseRow({
                 }
               }}
             />
-            {actionSaving ? (
-              <span className="site-purchase-action-saving">Saving…</span>
-            ) : null}
           </div>
         ) : (
           item.action || "—"
@@ -1804,6 +2030,7 @@ function PurchaseFormSheet({
   const [coverPendingId, setCoverPendingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const formSaveFeedback = useInlineSaveFeedback();
   const quantityForCalc = form.quantity ?? 0;
   const totals = calcPurchaseTotals({
     currency: form.currency,
@@ -1850,6 +2077,7 @@ function PurchaseFormSheet({
       setError("Item name is required.");
       return;
     }
+    formSaveFeedback.startSaving();
     setBusy(true);
     setError("");
     try {
@@ -1872,8 +2100,10 @@ function PurchaseFormSheet({
         delete draft.lightingSpecifications;
       }
       await onSaved(draft, pending, removedIds, coverPendingId);
+      formSaveFeedback.reportSuccess();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed");
+      formSaveFeedback.reportError();
     } finally {
       setBusy(false);
     }
@@ -2196,9 +2426,11 @@ function PurchaseFormSheet({
           {error ? (
             <p style={{ color: "var(--site-danger)", fontSize: 13 }}>{error}</p>
           ) : null}
-          <SiteButton type="submit" variant="accent" disabled={busy}>
-            {busy ? "Saving…" : initial ? "Save changes" : "Add item"}
-          </SiteButton>
+          <InlineSaveFeedback visual={formSaveFeedback.visual}>
+            <SiteButton type="submit" variant="accent" disabled={busy}>
+              {busy ? "Saving…" : initial ? "Save changes" : "Add item"}
+            </SiteButton>
+          </InlineSaveFeedback>
         </form>
       </div>
     </div>

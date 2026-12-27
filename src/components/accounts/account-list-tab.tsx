@@ -12,10 +12,21 @@ import {
   type ManagedAccountSummary,
 } from "@/lib/services/admin-users";
 import { DeleteAccountDialog } from "@/components/accounts/delete-account-dialog";
+import {
+  InlineSaveFeedback,
+  useInlineSaveFeedback,
+} from "@/components/ui/inline-save-feedback";
+import { useAuth } from "@/lib/auth-context";
+import {
+  cachedManagedAccounts,
+  invalidateManagementCache,
+  peekCachedManagedAccounts,
+} from "@/lib/cache/cached-data";
 
 type EditField = "role" | "status" | null;
 
 export function AccountListTab({ refreshKey }: { refreshKey: number }) {
+  const { profile } = useAuth();
   const [accounts, setAccounts] = useState<ManagedAccountSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -29,12 +40,15 @@ export function AccountListTab({ refreshKey }: { refreshKey: number }) {
     null,
   );
   const [deleteError, setDeleteError] = useState("");
+  const accountSaveFeedback = useInlineSaveFeedback();
 
   const reload = useCallback(async () => {
-    setLoading(true);
+    if (!profile?.uid) return;
+    const cached = peekCachedManagedAccounts(profile.uid);
+    if (!cached?.data?.length) setLoading(true);
     setError("");
     try {
-      const list = await fetchManagedAccounts();
+      const list = await cachedManagedAccounts(profile.uid);
       setAccounts(list);
     } catch (err) {
       setError(
@@ -43,14 +57,21 @@ export function AccountListTab({ refreshKey }: { refreshKey: number }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [profile?.uid]);
 
   useEffect(() => {
+    if (!profile?.uid) return;
     let cancelled = false;
+    const cached = peekCachedManagedAccounts(profile.uid);
+    if (cached?.data?.length) {
+      setAccounts(cached.data);
+      setLoading(false);
+    }
+    if (refreshKey > 0) invalidateManagementCache(profile.uid);
     void (async () => {
       setError("");
       try {
-        const list = await fetchManagedAccounts();
+        const list = await cachedManagedAccounts(profile.uid);
         if (!cancelled) setAccounts(list);
       } catch (err) {
         if (!cancelled) {
@@ -65,7 +86,7 @@ export function AccountListTab({ refreshKey }: { refreshKey: number }) {
     return () => {
       cancelled = true;
     };
-  }, [refreshKey]);
+  }, [refreshKey, profile?.uid]);
 
   function beginEdit(account: ManagedAccountSummary, field: EditField) {
     if (rowBusyUid) return;
@@ -87,6 +108,11 @@ export function AccountListTab({ refreshKey }: { refreshKey: number }) {
 
   async function saveRole(account: ManagedAccountSummary) {
     if (rowBusyUid) return;
+    if (draftRole === account.role) {
+      accountSaveFeedback.reportNoChanges();
+      return;
+    }
+    accountSaveFeedback.startSaving();
     setRowBusyUid(account.uid);
     setRowError("");
     try {
@@ -94,11 +120,13 @@ export function AccountListTab({ refreshKey }: { refreshKey: number }) {
       setAccounts((prev) =>
         prev.map((row) => (row.uid === updated.uid ? updated : row)),
       );
+      accountSaveFeedback.reportSuccess();
       cancelEdit();
     } catch (err) {
       setRowError(
         err instanceof Error ? err.message : "Could not update role.",
       );
+      accountSaveFeedback.reportError();
     } finally {
       setRowBusyUid(null);
     }
@@ -106,6 +134,12 @@ export function AccountListTab({ refreshKey }: { refreshKey: number }) {
 
   async function saveStatus(account: ManagedAccountSummary) {
     if (rowBusyUid) return;
+    const currentActive = account.statusLabel === "Active";
+    if (draftActive === currentActive) {
+      accountSaveFeedback.reportNoChanges();
+      return;
+    }
+    accountSaveFeedback.startSaving();
     setRowBusyUid(account.uid);
     setRowError("");
     try {
@@ -116,11 +150,13 @@ export function AccountListTab({ refreshKey }: { refreshKey: number }) {
       setAccounts((prev) =>
         prev.map((row) => (row.uid === updated.uid ? updated : row)),
       );
+      accountSaveFeedback.reportSuccess();
       cancelEdit();
     } catch (err) {
       setRowError(
         err instanceof Error ? err.message : "Could not update status.",
       );
+      accountSaveFeedback.reportError();
     } finally {
       setRowBusyUid(null);
     }
@@ -233,15 +269,30 @@ export function AccountListTab({ refreshKey }: { refreshKey: number }) {
                         <option value="staff">staff</option>
                         <option value="client">client</option>
                       </SiteSelect>
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                        <SiteButton
-                          type="button"
-                          variant="accent"
-                          disabled={isBusy}
-                          onClick={() => void saveRole(account)}
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: 8,
+                          flexWrap: "wrap",
+                          alignItems: "flex-start",
+                        }}
+                      >
+                        <InlineSaveFeedback
+                          visual={
+                            editingField === "role"
+                              ? accountSaveFeedback.visual
+                              : "idle"
+                          }
                         >
-                          {isBusy ? "Saving…" : "Save"}
-                        </SiteButton>
+                          <SiteButton
+                            type="button"
+                            variant="accent"
+                            disabled={isBusy}
+                            onClick={() => void saveRole(account)}
+                          >
+                            {isBusy ? "Saving…" : "Save"}
+                          </SiteButton>
+                        </InlineSaveFeedback>
                         <SiteButton
                           type="button"
                           variant="ghost"
@@ -298,15 +349,30 @@ export function AccountListTab({ refreshKey }: { refreshKey: number }) {
                         <option value="active">Active</option>
                         <option value="inactive">Inactive</option>
                       </SiteSelect>
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                        <SiteButton
-                          type="button"
-                          variant="accent"
-                          disabled={isBusy}
-                          onClick={() => void saveStatus(account)}
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: 8,
+                          flexWrap: "wrap",
+                          alignItems: "flex-start",
+                        }}
+                      >
+                        <InlineSaveFeedback
+                          visual={
+                            editingField === "status"
+                              ? accountSaveFeedback.visual
+                              : "idle"
+                          }
                         >
-                          {isBusy ? "Saving…" : "Save"}
-                        </SiteButton>
+                          <SiteButton
+                            type="button"
+                            variant="accent"
+                            disabled={isBusy}
+                            onClick={() => void saveStatus(account)}
+                          >
+                            {isBusy ? "Saving…" : "Save"}
+                          </SiteButton>
+                        </InlineSaveFeedback>
                         <SiteButton
                           type="button"
                           variant="ghost"

@@ -17,6 +17,10 @@ import {
   friendlyPasswordChangeError,
   validatePasswordChange,
 } from "@/lib/password";
+import {
+  InlineSaveFeedback,
+  useInlineSaveFeedback,
+} from "@/components/ui/inline-save-feedback";
 
 export default function SetPasswordPage() {
   const {
@@ -35,6 +39,7 @@ export default function SetPasswordPage() {
   const [show, setShow] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const passwordSaveFeedback = useInlineSaveFeedback();
 
   useEffect(() => {
     if (loading) return;
@@ -68,6 +73,7 @@ export default function SetPasswordPage() {
       setError(validationError);
       return;
     }
+    passwordSaveFeedback.startSaving();
     setBusy(true);
     try {
       const current = getFirebaseAuth().currentUser;
@@ -81,12 +87,14 @@ export default function SetPasswordPage() {
         profile?.companyId || profile?.defaultWorkspaceId,
       );
       await refreshProfile();
+      passwordSaveFeedback.reportSuccess();
       router.replace("/dashboard");
     } catch (err) {
       if (process.env.NODE_ENV === "development") {
         console.error("[setPassword]", err);
       }
       setError(friendlyPasswordChangeError(err));
+      passwordSaveFeedback.reportError();
     } finally {
       setBusy(false);
     }
@@ -164,17 +172,28 @@ export default function SetPasswordPage() {
         {error ? (
           <p style={{ color: "var(--site-danger)", fontSize: 14 }}>{error}</p>
         ) : null}
-        <SiteButton type="submit" variant="accent" disabled={busy}>
-          {busy ? "Saving…" : "Save password"}
-        </SiteButton>
-        <SiteButton
-          type="button"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => void logout().then(() => router.replace("/login"))}
+        <div
+          style={{
+            display: "flex",
+            gap: 10,
+            flexWrap: "wrap",
+            alignItems: "flex-start",
+          }}
         >
-          Sign out
-        </SiteButton>
+          <InlineSaveFeedback visual={passwordSaveFeedback.visual}>
+            <SiteButton type="submit" variant="accent" disabled={busy}>
+              {busy ? "Saving…" : "Save password"}
+            </SiteButton>
+          </InlineSaveFeedback>
+          <SiteButton
+            type="button"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => void logout().then(() => router.replace("/login"))}
+          >
+            Sign out
+          </SiteButton>
+        </div>
       </form>
     </AuthShell>
   );
