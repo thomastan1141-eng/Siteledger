@@ -12,10 +12,8 @@ import {
   type ManagedAccountSummary,
 } from "@/lib/services/admin-users";
 import { DeleteAccountDialog } from "@/components/accounts/delete-account-dialog";
-import {
-  InlineSaveFeedback,
-  useInlineSaveFeedback,
-} from "@/components/ui/inline-save-feedback";
+import { useInlineSaveFeedback } from "@/components/ui/inline-save-feedback";
+import { SiteSaveButton } from "@/components/ui/site-save-button";
 import { useAuth } from "@/lib/auth-context";
 import {
   cachedManagedAccounts,
@@ -270,29 +268,25 @@ export function AccountListTab({ refreshKey }: { refreshKey: number }) {
                         <option value="client">client</option>
                       </SiteSelect>
                       <div
+                        className="sl-save-toolbar-host"
                         style={{
                           display: "flex",
                           gap: 8,
                           flexWrap: "wrap",
-                          alignItems: "flex-start",
+                          alignItems: "flex-end",
                         }}
                       >
-                        <InlineSaveFeedback
-                          visual={
-                            editingField === "role"
-                              ? accountSaveFeedback.visual
-                              : "idle"
-                          }
-                        >
-                          <SiteButton
-                            type="button"
-                            variant="accent"
-                            disabled={isBusy}
-                            onClick={() => void saveRole(account)}
-                          >
-                            {isBusy ? "Saving…" : "Save"}
-                          </SiteButton>
-                        </InlineSaveFeedback>
+                        <SiteSaveButton
+                          state={isBusy ? "saving" : "dirty"}
+                          feedback={{
+                            ...accountSaveFeedback,
+                            visual:
+                              editingField === "role"
+                                ? accountSaveFeedback.visual
+                                : "idle",
+                          }}
+                          onSave={() => void saveRole(account)}
+                        />
                         <SiteButton
                           type="button"
                           variant="ghost"
@@ -350,29 +344,25 @@ export function AccountListTab({ refreshKey }: { refreshKey: number }) {
                         <option value="inactive">Inactive</option>
                       </SiteSelect>
                       <div
+                        className="sl-save-toolbar-host"
                         style={{
                           display: "flex",
                           gap: 8,
                           flexWrap: "wrap",
-                          alignItems: "flex-start",
+                          alignItems: "flex-end",
                         }}
                       >
-                        <InlineSaveFeedback
-                          visual={
-                            editingField === "status"
-                              ? accountSaveFeedback.visual
-                              : "idle"
-                          }
-                        >
-                          <SiteButton
-                            type="button"
-                            variant="accent"
-                            disabled={isBusy}
-                            onClick={() => void saveStatus(account)}
-                          >
-                            {isBusy ? "Saving…" : "Save"}
-                          </SiteButton>
-                        </InlineSaveFeedback>
+                        <SiteSaveButton
+                          state={isBusy ? "saving" : "dirty"}
+                          feedback={{
+                            ...accountSaveFeedback,
+                            visual:
+                              editingField === "status"
+                                ? accountSaveFeedback.visual
+                                : "idle",
+                          }}
+                          onSave={() => void saveStatus(account)}
+                        />
                         <SiteButton
                           type="button"
                           variant="ghost"

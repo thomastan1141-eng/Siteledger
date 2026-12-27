@@ -17,10 +17,8 @@ import {
   friendlyPasswordChangeError,
   validatePasswordChange,
 } from "@/lib/password";
-import {
-  InlineSaveFeedback,
-  useInlineSaveFeedback,
-} from "@/components/ui/inline-save-feedback";
+import { useInlineSaveFeedback } from "@/components/ui/inline-save-feedback";
+import { SiteSaveButton } from "@/components/ui/site-save-button";
 
 export default function SetPasswordPage() {
   const {
@@ -173,18 +171,19 @@ export default function SetPasswordPage() {
           <p style={{ color: "var(--site-danger)", fontSize: 14 }}>{error}</p>
         ) : null}
         <div
+          className="sl-save-toolbar-host"
           style={{
             display: "flex",
             gap: 10,
             flexWrap: "wrap",
-            alignItems: "flex-start",
+            alignItems: "flex-end",
           }}
         >
-          <InlineSaveFeedback visual={passwordSaveFeedback.visual}>
-            <SiteButton type="submit" variant="accent" disabled={busy}>
-              {busy ? "Saving…" : "Save password"}
-            </SiteButton>
-          </InlineSaveFeedback>
+          <SiteSaveButton
+            type="submit"
+            state={busy ? "saving" : "dirty"}
+            feedback={passwordSaveFeedback}
+          />
           <SiteButton
             type="button"
             variant="ghost"

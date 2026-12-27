@@ -42,10 +42,8 @@ import type {
   ScheduleItem,
 } from "@/lib/types";
 import { Button } from "@/components/ui";
-import {
-  InlineSaveFeedback,
-  useInlineSaveFeedback,
-} from "@/components/ui/inline-save-feedback";
+import { useInlineSaveFeedback } from "@/components/ui/inline-save-feedback";
+import { SiteSaveButton } from "@/components/ui/site-save-button";
 import {
   buildMonthGrid,
   singaporeDateKey,
@@ -1244,34 +1242,33 @@ export function MonthWorkCalendar({
             Print PDF
           </button>
           {editable && !clientVisibleOnly ? (
-            <InlineSaveFeedback visual={calendarSaveFeedback.visual}>
-              <button
-                type="button"
-                className={`sl-unified-save-btn site-month-cal-save-btn${
-                  saveUiState === "error"
-                    ? " site-month-cal-save-btn--error"
-                    : ""
-                }`}
-                disabled={saveUiState === "saving" || initialLoading}
-                onClick={() => {
-                  void (async () => {
-                    if (dirtyDraftRef.current.size === 0) {
-                      calendarSaveFeedback.reportNoChanges();
-                      return;
-                    }
-                    calendarSaveFeedback.startSaving();
-                    try {
-                      await saveDirtyDates({ blocking: true });
-                      calendarSaveFeedback.reportSuccess();
-                    } catch {
-                      calendarSaveFeedback.reportError();
-                    }
-                  })();
-                }}
-              >
-                {saveUiState === "saving" ? "Saving…" : "Save"}
-              </button>
-            </InlineSaveFeedback>
+            <SiteSaveButton
+              className="site-month-cal-save-btn"
+              disabled={initialLoading}
+              state={
+                saveUiState === "saving"
+                  ? "saving"
+                  : saveUiState === "error"
+                    ? "error"
+                    : "dirty"
+              }
+              feedback={calendarSaveFeedback}
+              onSave={() => {
+                void (async () => {
+                  if (dirtyDraftRef.current.size === 0) {
+                    calendarSaveFeedback.reportNoChanges();
+                    return;
+                  }
+                  calendarSaveFeedback.startSaving();
+                  try {
+                    await saveDirtyDates({ blocking: true });
+                    calendarSaveFeedback.reportSuccess();
+                  } catch {
+                    calendarSaveFeedback.reportError();
+                  }
+                })();
+              }}
+            />
           ) : null}
           <button
             type="button"

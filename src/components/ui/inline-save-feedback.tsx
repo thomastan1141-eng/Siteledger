@@ -126,7 +126,7 @@ export function InlineSaveFeedback({
   return (
     <InlineSaveFeedbackScope.Provider value={visual}>
       <div className={cn("sl-inline-save", className)}>
-        {children}
+        <div className="sl-inline-save__control">{children}</div>
         <p
           className="sl-inline-save-feedback"
           data-state={visual}

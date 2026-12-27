@@ -41,10 +41,8 @@ import {
   Overview3DLightbox,
   downloadProject3dImage,
 } from "@/components/progress/overview-3d-lightbox";
-import {
-  InlineSaveFeedback,
-  useInlineSaveFeedback,
-} from "@/components/ui/inline-save-feedback";
+import { useInlineSaveFeedback } from "@/components/ui/inline-save-feedback";
+import { SiteSaveButton } from "@/components/ui/site-save-button";
 import {
   SiteButton,
   SiteField,
@@ -316,18 +314,19 @@ export function Overview3DPanel({
                 />
               </SiteField>
               <div
+                className="sl-save-toolbar-host"
                 style={{
                   display: "flex",
                   gap: 10,
                   flexWrap: "wrap",
-                  alignItems: "flex-start",
+                  alignItems: "flex-end",
                 }}
               >
-                <InlineSaveFeedback visual={linkSaveFeedback.visual}>
-                  <SiteButton type="submit" variant="accent" disabled={busy}>
-                    {busy ? "Saving…" : "Save 3D link"}
-                  </SiteButton>
-                </InlineSaveFeedback>
+                <SiteSaveButton
+                  type="submit"
+                  state={busy ? "saving" : "dirty"}
+                  feedback={linkSaveFeedback}
+                />
                 {project.tour3dUrl ? (
                   <SiteButton
                     type="button"

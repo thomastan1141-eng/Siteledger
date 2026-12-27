@@ -4246,8 +4246,8 @@ a.site-chip {
   white-space: nowrap;
   border: 1px solid transparent;
   border-radius: var(--sl-radius-button);
-  color: #fff;
-  background: #c2410c;
+  color: #ffffff;
+  background: var(--site-accent, #c96f45);
   cursor: pointer;
   transition:
     background-color 0.12s ease,
@@ -4255,44 +4255,13 @@ a.site-chip {
     border-color 0.12s ease;
 }
 
+.sl-unified-save-btn:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
 .sl-unified-save-btn:disabled {
   cursor: default;
-  color: #f4f4f5;
-  background: #9ca3af;
-}
-
-.sl-unified-save-btn[data-state="saved"]:disabled {
-  color: #ecfdf5;
-  background: #6b7280;
-}
-
-.sl-unified-save-btn[data-state="error"] {
-  background: #b91c1c;
-}
-
-.sl-unified-save-btn[data-state="saving"] {
-  background: #c2410c;
   opacity: 0.85;
-}
-
-/* Calendar Save: geometry from .sl-unified-save-btn; state colours from .site-month-cal-save-btn* */
-.sl-unified-save-btn.site-month-cal-save-btn {
-  color: #ffffff;
-  background: var(--site-accent, #c96f45);
-  border: 1px solid transparent;
-}
-
-.sl-unified-save-btn.site-month-cal-save-btn.site-month-cal-save-btn--saved:disabled {
-  color: var(--site-text-light);
-  font-weight: 600;
-  background: var(--site-surface-soft);
-  border-color: var(--site-border);
-  opacity: 0.95;
-}
-
-.sl-unified-save-btn.site-month-cal-save-btn.site-month-cal-save-btn--error {
-  background: #c2410c;
-  opacity: 1;
 }
 
 .sl-save-toast {
@@ -4314,20 +4283,49 @@ a.site-chip {
 }
 
 .sl-inline-save {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
+  position: relative;
+  display: block;
+  width: 200px;
+  max-width: 100%;
+  height: 32px;
+  flex: 0 0 auto;
+}
+
+.sl-inline-save__control {
+  display: flex;
+  align-items: center;
+  width: 200px;
+  max-width: 100%;
+  height: 32px;
+}
+
+.sl-inline-save__control > .sl-unified-save-btn {
+  width: 200px;
+  min-width: 200px;
   max-width: 100%;
 }
 
 .sl-inline-save-feedback {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  width: 200px;
+  max-width: 100%;
   margin: 0;
   font-size: 13px;
   line-height: 1.35;
   min-height: 1.35em;
   color: var(--site-text-secondary);
   word-break: break-word;
+}
+
+:where(
+  .site-schedule-header-actions,
+  .site-month-calendar-nav,
+  .site-purchase-toolbar,
+  .sl-save-toolbar-host
+):has(.sl-inline-save) {
+  padding-bottom: calc(8px + 1.35em);
 }
 
 .sl-inline-save-feedback[data-state="success"] {

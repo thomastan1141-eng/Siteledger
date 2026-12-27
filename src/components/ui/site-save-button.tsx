@@ -16,26 +16,29 @@ export function SiteSaveButton({
   state,
   onSave,
   className,
-  label = "Save",
   feedback,
+  type = "button",
+  disabled: disabledProp = false,
 }: {
   state: SiteSaveUiState;
   onSave?: () => void;
   className?: string;
-  label?: string;
   feedback: InlineSaveFeedbackController;
+  type?: "button" | "submit";
+  disabled?: boolean;
 }) {
-  const disabled = state === "saving";
-  const buttonLabel = state === "saving" ? "Saving..." : label;
+  const disabled = disabledProp || state === "saving";
+  const buttonLabel = state === "saving" ? "Saving..." : "Save";
 
   return (
     <InlineSaveFeedback visual={feedback.visual}>
       <button
-        type="button"
+        type={type}
         className={cn("sl-unified-save-btn", className)}
         data-state={state}
         disabled={disabled}
         onClick={() => {
+          if (type === "submit") return;
           if (!disabled && onSave) onSave();
         }}
       >

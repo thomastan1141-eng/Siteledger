@@ -66,10 +66,7 @@ import {
   type PurchasesListKey,
 } from "@/lib/cache/cached-data";
 import { SiteSaveButton } from "@/components/ui/site-save-button";
-import {
-  InlineSaveFeedback,
-  useInlineSaveFeedback,
-} from "@/components/ui/inline-save-feedback";
+import { useInlineSaveFeedback } from "@/components/ui/inline-save-feedback";
 import { usePersistedDraft } from "@/lib/hooks/use-persisted-draft";
 import {
   emptyPurchasesDraft,
@@ -2426,11 +2423,19 @@ function PurchaseFormSheet({
           {error ? (
             <p style={{ color: "var(--site-danger)", fontSize: 13 }}>{error}</p>
           ) : null}
-          <InlineSaveFeedback visual={formSaveFeedback.visual}>
-            <SiteButton type="submit" variant="accent" disabled={busy}>
-              {busy ? "Saving…" : initial ? "Save changes" : "Add item"}
-            </SiteButton>
-          </InlineSaveFeedback>
+          <div className="sl-save-toolbar-host">
+            {initial ? (
+              <SiteSaveButton
+                type="submit"
+                state={busy ? "saving" : "dirty"}
+                feedback={formSaveFeedback}
+              />
+            ) : (
+              <SiteButton type="submit" variant="accent" disabled={busy}>
+                {busy ? "Saving…" : "Add item"}
+              </SiteButton>
+            )}
+          </div>
         </form>
       </div>
     </div>

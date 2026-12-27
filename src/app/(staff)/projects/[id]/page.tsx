@@ -56,10 +56,8 @@ import {
   buildProjectSettingsPatch,
   projectToSettingsForm,
 } from "@/lib/project-settings-save";
-import {
-  InlineSaveFeedback,
-  useInlineSaveFeedback,
-} from "@/components/ui/inline-save-feedback";
+import { useInlineSaveFeedback } from "@/components/ui/inline-save-feedback";
+import { SiteSaveButton } from "@/components/ui/site-save-button";
 import { summarizeSchedule } from "@/lib/services/schedule";
 import { groupJournalMediaPage } from "@/lib/services/updates";
 import { invalidateMediaPageCache } from "@/lib/services/media-pagination";
@@ -903,19 +901,20 @@ export default function ProjectDetailsPage() {
           </div>
 
           <div
+            className="sl-save-toolbar-host"
             style={{
               display: "flex",
               gap: 10,
               marginTop: 20,
               flexWrap: "wrap",
-              alignItems: "flex-start",
+              alignItems: "flex-end",
             }}
           >
-            <InlineSaveFeedback visual={settingsSaveFeedback.visual}>
-              <SiteButton type="submit" disabled={saving}>
-                {saving ? "Saving…" : "Save settings"}
-              </SiteButton>
-            </InlineSaveFeedback>
+            <SiteSaveButton
+              type="submit"
+              state={saving ? "saving" : "dirty"}
+              feedback={settingsSaveFeedback}
+            />
             {canEditSettings && project.status !== "completed" ? (
               <SiteButton
                 type="button"

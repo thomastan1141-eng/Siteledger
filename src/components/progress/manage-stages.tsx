@@ -20,6 +20,8 @@ import {
   SiteTextarea,
 } from "./primitives";
 import { ScheduleStatusPill } from "./status";
+import { useInlineSaveFeedback } from "@/components/ui/inline-save-feedback";
+import { SiteSaveButton } from "@/components/ui/site-save-button";
 
 export function ManageStagesDialog({
   projectId,
@@ -46,6 +48,8 @@ export function ManageStagesDialog({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [dragId, setDragId] = useState<string | null>(null);
+  const [renameBusyId, setRenameBusyId] = useState<string | null>(null);
+  const stageRenameFeedback = useInlineSaveFeedback();
 
   async function reload() {
     const next = await listSchedule(projectId, { workspaceId });
@@ -136,6 +140,34 @@ export function ManageStagesDialog({
       workspaceId,
     );
     onChanged?.(await listSchedule(projectId, { workspaceId }));
+  }
+
+  async function commitRename(stage: ScheduleItem) {
+    if (renameBusyId) return;
+    const name = editName.trim();
+    if (!name || name === stage.name) {
+      stageRenameFeedback.reportNoChanges();
+      return;
+    }
+    stageRenameFeedback.startSaving();
+    setRenameBusyId(stage.id);
+    setError("");
+    try {
+      await updateScheduleItem(
+        projectId,
+        stage.id,
+        { name },
+        workspaceId,
+      );
+      setEditingId(null);
+      stageRenameFeedback.reportSuccess();
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to rename stage");
+      stageRenameFeedback.reportError();
+    } finally {
+      setRenameBusyId(null);
+    }
   }
 
   async function move(id: string, direction: -1 | 1) {
@@ -304,7 +336,11 @@ export function ManageStagesDialog({
                     )}
                   </div>
 
-                  <div className="site-manage-stage-actions">
+                  <div
+                    className={`site-manage-stage-actions${
+                      editingId === stage.id ? " sl-save-toolbar-host" : ""
+                    }`}
+                  >
                     <button type="button" className="site-chip" onClick={() => move(stage.id, -1)}>
                       <ArrowUp size={14} />
                     </button>
@@ -346,19 +382,17 @@ export function ManageStagesDialog({
                       <span>Client</span>
                     </label>
                     {editingId === stage.id ? (
-                      <SiteButton
-                        type="button"
-                        variant="accent"
-                        onClick={async () => {
-                          await updateScheduleItem(projectId, stage.id, {
-                            name: editName,
-                          }, workspaceId);
-                          setEditingId(null);
-                          await reload();
+                      <SiteSaveButton
+                        state={renameBusyId === stage.id ? "saving" : "dirty"}
+                        feedback={{
+                          ...stageRenameFeedback,
+                          visual:
+                            editingId === stage.id
+                              ? stageRenameFeedback.visual
+                              : "idle",
                         }}
-                      >
-                        Save
-                      </SiteButton>
+                        onSave={() => void commitRename(stage)}
+                      />
                     ) : (
                       <button
                         type="button"
