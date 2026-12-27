@@ -303,15 +303,8 @@ export async function fetchMyProjects(): Promise<MyProject[]> {
   }
   const current = getFirebaseAuth().currentUser;
   if (!current) return [];
-  const token = await current.getIdToken();
-  const res = await fetch("/api/projects/list", {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  const data = (await res.json()) as { projects?: MyProject[]; error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || "We could not load your projects.");
-  }
-  return data.projects || [];
+  const { fetchProjectDirectoryFull } = await import("./project-directory");
+  return fetchProjectDirectoryFull(current.uid);
 }
 
 export type ResolvedProject = {
@@ -750,6 +743,11 @@ export async function updateProject(
   void projectDocId;
   const payload = sanitizeForFirestore(data);
   await updateDoc(doc(getFirebaseDb(), projectsPath(ws), projectId), payload);
+  const uid = getFirebaseAuth().currentUser?.uid;
+  if (uid) {
+    const { invalidateProjectDirectory } = await import("@/lib/cache/invalidation");
+    invalidateProjectDirectory(uid);
+  }
   return next;
 }
 

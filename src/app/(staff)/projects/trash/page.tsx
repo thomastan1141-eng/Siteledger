@@ -15,7 +15,10 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import { useWorkspace } from "@/lib/workspace-context";
 import { getFirebaseAuth } from "@/lib/firebase";
-import { listTrashedProjects } from "@/lib/services/projects";
+import {
+  cachedTrashedProjects,
+  peekCachedTrashedProjects,
+} from "@/lib/cache/cached-data";
 import type { Project } from "@/lib/types";
 import { formatDate, getProjectDisplayTitle } from "@/lib/utils";
 
@@ -38,7 +41,11 @@ export default function RecentlyDeletedPage() {
       setProjects([]);
       return;
     }
-    const list = await listTrashedProjects(ws || undefined, profile.uid);
+    const list = await cachedTrashedProjects(
+      profile.uid,
+      ws || undefined,
+      profile.uid,
+    );
     setProjects(list);
   }
 
@@ -49,6 +56,15 @@ export default function RecentlyDeletedPage() {
 
   useEffect(() => {
     if (!profile) return;
+    const cached = peekCachedTrashedProjects(
+      profile.uid,
+      ws || undefined,
+      profile.uid,
+    );
+    if (cached?.data?.length) {
+      setProjects(cached.data);
+      setLoading(false);
+    }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- async list load
     void reload().finally(() => setLoading(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps

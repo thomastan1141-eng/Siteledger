@@ -1,0 +1,476 @@
+{
+ "9": [
+  {
+   "name": "Demolition",
+   "color": "#191C19",
+   "from": 0,
+   "to": 1
+  },
+  {
+   "name": "Plumbing (Piping)",
+   "color": "#191C19",
+   "from": 0,
+   "to": 0
+  },
+  {
+   "name": "Electrical (cabling)",
+   "color": "#191C19",
+   "from": 1,
+   "to": 1
+  },
+  {
+   "name": "Tiling work",
+   "color": "#191C19",
+   "from": 1,
+   "to": 6
+  },
+  {
+   "name": "Painting work",
+   "color": "#191C19",
+   "from": 7,
+   "to": 7
+  },
+  {
+   "name": "Carpentry installation",
+   "color": "#191C19",
+   "from": 8,
+   "to": 9
+  },
+  {
+   "name": "Countertop installation",
+   "color": "#191C19",
+   "from": 9,
+   "to": 9
+  },
+  {
+   "name": "Cleaning work",
+   "color": "#191C19",
+   "from": 10,
+   "to": 11
+  },
+  {
+   "name": "Handover",
+   "color": "#191C19",
+   "from": 11,
+   "to": 11
+  }
+ ],
+ "29": [
+  {
+   "name": "Site protection",
+   "color": "#191C19",
+   "from": null,
+   "to": null
+  },
+  {
+   "name": "Demolition",
+   "color": "#191C19",
+   "from": 0,
+   "to": 1
+  },
+  {
+   "name": "Debris removal",
+   "color": "#191C19",
+   "from": 1,
+   "to": 1
+  },
+  {
+   "name": "Plumbing (Piping)",
+   "color": "#191C19",
+   "from": 0,
+   "to": 0
+  },
+  {
+   "name": "Electrical (cabling)",
+   "color": "#191C19",
+   "from": 1,
+   "to": 1
+  },
+  {
+   "name": "Air con (piping)",
+   "color": "#191C19",
+   "from": 1,
+   "to": 2
+  },
+  {
+   "name": "Waterproofing work",
+   "color": "#191C19",
+   "from": 2,
+   "to": 2
+  },
+  {
+   "name": "Water ponding test",
+   "color": "#191C19",
+   "from": 3,
+   "to": 3
+  },
+  {
+   "name": "Tiling work",
+   "color": "#191C19",
+   "from": 1,
+   "to": 6
+  },
+  {
+   "name": "Air-conditioning work",
+   "color": "#191C19",
+   "from": 2,
+   "to": 4
+  },
+  {
+   "name": "Ceiling work",
+   "color": "#191C19",
+   "from": 5,
+   "to": 6
+  },
+  {
+   "name": "Ceiling inspection",
+   "color": "#191C19",
+   "from": 7,
+   "to": 7
+  },
+  {
+   "name": "Painting work",
+   "color": "#191C19",
+   "from": 7,
+   "to": 7
+  },
+  {
+   "name": "Erect scaffolding",
+   "color": "#191C19",
+   "from": 7,
+   "to": 7
+  },
+  {
+   "name": "Door and window work",
+   "color": "#191C19",
+   "from": 8,
+   "to": 8
+  },
+  {
+   "name": "Glass work",
+   "color": "#191C19",
+   "from": 8,
+   "to": 8
+  },
+  {
+   "name": "Carpentry fabrication",
+   "color": "#191C19",
+   "from": 5,
+   "to": 5
+  },
+  {
+   "name": "Carpentry measurement",
+   "color": "#191C19",
+   "from": 4,
+   "to": 4
+  },
+  {
+   "name": "Carpentry installation",
+   "color": "#191C19",
+   "from": 8,
+   "to": 9
+  },
+  {
+   "name": "Countertop measurement",
+   "color": "#191C19",
+   "from": 8,
+   "to": 8
+  },
+  {
+   "name": "Countertop installation",
+   "color": "#191C19",
+   "from": 9,
+   "to": 9
+  },
+  {
+   "name": "Sanitary installation",
+   "color": "#191C19",
+   "from": 10,
+   "to": 10
+  },
+  {
+   "name": "Lighting installation",
+   "color": "#191C19",
+   "from": 9,
+   "to": 10
+  },
+  {
+   "name": "Appliance installation",
+   "color": "#191C19",
+   "from": 10,
+   "to": 11
+  },
+  {
+   "name": "Electrical testing",
+   "color": "#191C19",
+   "from": 11,
+   "to": 11
+  },
+  {
+   "name": "Cleaning work",
+   "color": "#191C19",
+   "from": 10,
+   "to": 11
+  },
+  {
+   "name": "Touch-up work",
+   "color": "#191C19",
+   "from": 10,
+   "to": 11
+  },
+  {
+   "name": "Defect rectification",
+   "color": "#191C19",
+   "from": 10,
+   "to": 11
+  },
+  {
+   "name": "Handover",
+   "color": "#191C19",
+   "from": 11,
+   "to": 11
+  }
+ ],
+ "40": [
+  {
+   "name": "Site protection",
+   "color": "#191C19",
+   "from": null,
+   "to": null
+  },
+  {
+   "name": "Site survey",
+   "color": "#191C19",
+   "from": 0,
+   "to": 0
+  },
+  {
+   "name": "Demolition",
+   "color": "#191C19",
+   "from": 0,
+   "to": 1
+  },
+  {
+   "name": "Debris removal",
+   "color": "#191C19",
+   "from": 1,
+   "to": 1
+  },
+  {
+   "name": "Plumbing (Piping)",
+   "color": "#191C19",
+   "from": 0,
+   "to": 0
+  },
+  {
+   "name": "Pipe pressure test",
+   "color": "#191C19",
+   "from": 1,
+   "to": 1
+  },
+  {
+   "name": "Electrical (cabling)",
+   "color": "#191C19",
+   "from": 1,
+   "to": 1
+  },
+  {
+   "name": "Data cabling",
+   "color": "#191C19",
+   "from": 2,
+   "to": 2
+  },
+  {
+   "name": "Air con (piping)",
+   "color": "#191C19",
+   "from": 1,
+   "to": 2
+  },
+  {
+   "name": "Wall preparation",
+   "color": "#191C19",
+   "from": 2,
+   "to": 2
+  },
+  {
+   "name": "Waterproofing work",
+   "color": "#191C19",
+   "from": 2,
+   "to": 2
+  },
+  {
+   "name": "Water ponding test",
+   "color": "#191C19",
+   "from": 3,
+   "to": 3
+  },
+  {
+   "name": "Tiling work",
+   "color": "#191C19",
+   "from": 1,
+   "to": 6
+  },
+  {
+   "name": "Tile grouting",
+   "color": "#191C19",
+   "from": 7,
+   "to": 7
+  },
+  {
+   "name": "Air-conditioning work",
+   "color": "#191C19",
+   "from": 2,
+   "to": 4
+  },
+  {
+   "name": "Air con drainage test",
+   "color": "#191C19",
+   "from": 5,
+   "to": 5
+  },
+  {
+   "name": "Ceiling work",
+   "color": "#191C19",
+   "from": 5,
+   "to": 6
+  },
+  {
+   "name": "Ceiling inspection",
+   "color": "#191C19",
+   "from": 7,
+   "to": 7
+  },
+  {
+   "name": "Painting work",
+   "color": "#191C19",
+   "from": 7,
+   "to": 7
+  },
+  {
+   "name": "Paint touch-ups",
+   "color": "#191C19",
+   "from": 10,
+   "to": 10
+  },
+  {
+   "name": "Erect scaffolding",
+   "color": "#191C19",
+   "from": 7,
+   "to": 7
+  },
+  {
+   "name": "Door and window work",
+   "color": "#191C19",
+   "from": 8,
+   "to": 8
+  },
+  {
+   "name": "Window sealing",
+   "color": "#191C19",
+   "from": 9,
+   "to": 9
+  },
+  {
+   "name": "Glass work",
+   "color": "#191C19",
+   "from": 8,
+   "to": 8
+  },
+  {
+   "name": "Carpentry fabrication",
+   "color": "#191C19",
+   "from": 5,
+   "to": 5
+  },
+  {
+   "name": "Carpentry measurement",
+   "color": "#191C19",
+   "from": 4,
+   "to": 4
+  },
+  {
+   "name": "Carpentry installation",
+   "color": "#191C19",
+   "from": 8,
+   "to": 9
+  },
+  {
+   "name": "Countertop measurement",
+   "color": "#191C19",
+   "from": 8,
+   "to": 8
+  },
+  {
+   "name": "Countertop installation",
+   "color": "#191C19",
+   "from": 9,
+   "to": 9
+  },
+  {
+   "name": "Kitchen sink installation",
+   "color": "#191C19",
+   "from": 10,
+   "to": 10
+  },
+  {
+   "name": "Sanitary installation",
+   "color": "#191C19",
+   "from": 10,
+   "to": 10
+  },
+  {
+   "name": "Water supply testing",
+   "color": "#191C19",
+   "from": 11,
+   "to": 11
+  },
+  {
+   "name": "Lighting installation",
+   "color": "#191C19",
+   "from": 9,
+   "to": 10
+  },
+  {
+   "name": "Appliance installation",
+   "color": "#191C19",
+   "from": 10,
+   "to": 11
+  },
+  {
+   "name": "Electrical testing",
+   "color": "#191C19",
+   "from": 11,
+   "to": 11
+  },
+  {
+   "name": "Cleaning work",
+   "color": "#191C19",
+   "from": 10,
+   "to": 11
+  },
+  {
+   "name": "Touch-up work",
+   "color": "#191C19",
+   "from": 10,
+   "to": 11
+  },
+  {
+   "name": "Defect rectification",
+   "color": "#191C19",
+   "from": 10,
+   "to": 11
+  },
+  {
+   "name": "Final inspection",
+   "color": "#191C19",
+   "from": 11,
+   "to": 11
+  },
+  {
+   "name": "Handover",
+   "color": "#191C19",
+   "from": 11,
+   "to": 11
+  }
+ ]
+}

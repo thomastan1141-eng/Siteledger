@@ -13,6 +13,7 @@ import { useAuth } from "./auth-context";
 import { AUTH_BYPASS } from "./demo";
 import { COMPANY_ID } from "./constants";
 import type { Workspace, WorkspaceMember } from "./types";
+import { isProjectAccessOnlyAccount } from "./portal-client";
 import { getWorkspace, getWorkspaceMember } from "./services/workspaces";
 import { getFirebaseAuth } from "./firebase";
 
@@ -59,9 +60,23 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
 
     const currentProfile = profile;
+    if (!currentProfile) {
+      setWorkspace(null);
+      setMembership(null);
+      setLoading(false);
+      return;
+    }
+
+    if (isProjectAccessOnlyAccount(currentProfile)) {
+      setWorkspace(null);
+      setMembership(null);
+      setLoading(false);
+      return;
+    }
+
     const id =
-      currentProfile?.defaultWorkspaceId || currentProfile?.companyId || null;
-    if (!currentProfile || !id) {
+      currentProfile.defaultWorkspaceId || currentProfile.companyId || null;
+    if (!id) {
       setWorkspace(null);
       setMembership(null);
       setLoading(false);
@@ -122,7 +137,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     () => ({
       workspace,
       membership,
-      workspaceId: workspace?.id || profile?.defaultWorkspaceId || profile?.companyId || null,
+      workspaceId: isProjectAccessOnlyAccount(profile)
+        ? null
+        : workspace?.id || profile?.defaultWorkspaceId || profile?.companyId || null,
       loading: authLoading || loading,
       refreshWorkspace,
     }),

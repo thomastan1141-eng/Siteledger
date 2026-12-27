@@ -320,21 +320,83 @@
 .sl-input-password-wrap {
   position: relative;
   width: 100%;
+  min-width: 0;
 }
 
 .sl-input-password-wrap .sl-input,
 .sl-input-password-wrap .site-input {
   width: 100%;
-  padding-right: 42px;
+  box-sizing: border-box;
+  padding-right: 44px;
 }
 
-.sl-input-password-toggle {
+.sl-input-password-wrap .sl-input-password-toggle {
   position: absolute;
   top: 50%;
-  right: 4px;
-  transform: translateY(-50%);
+  right: 12px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
   min-height: 32px;
   min-width: 32px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  transform: translateY(-50%);
+  background: transparent;
+  color: var(--sl-text-secondary);
+  cursor: pointer;
+}
+
+.sl-input-password-wrap .sl-input-password-toggle:hover:not(:disabled) {
+  background: transparent;
+  color: var(--sl-text);
+}
+
+.sl-input-password-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.sl-input-password-row > .sl-input-password-wrap {
+  flex: 1 1 auto;
+}
+
+.sl-input-password-row > .sl-btn,
+.sl-input-password-row > button.sl-btn {
+  flex-shrink: 0;
+  align-self: center;
+  height: var(--sl-input-height);
+  min-height: var(--sl-input-height);
+  max-height: var(--sl-input-height);
+  box-sizing: border-box;
+}
+
+.sl-access-meta-btn {
+  padding: 4px 10px !important;
+  font-size: 12px !important;
+  line-height: 1.2 !important;
+  min-height: 28px !important;
+  height: 28px !important;
+  box-sizing: border-box;
+}
+
+.sl-access-remove-member-btn {
+  color: #c2410c !important;
+  border: 1px solid #fecaca !important;
+  background: #fff5f5 !important;
+}
+
+.sl-access-remove-member-btn:hover:not(:disabled) {
+  background: #ffe8e8 !important;
+  color: #9a3412 !important;
 }
 
 .sl-input:focus,

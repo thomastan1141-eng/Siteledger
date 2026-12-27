@@ -4,31 +4,37 @@ import { useEffect, useState } from "react";
 import { getBlob, ref } from "firebase/storage";
 import { getFirebaseStorage } from "@/lib/firebase";
 
-/**
- * Session-scoped blob URLs for Storage paths. Survives SecureStorageImage
- * unmount/remount so returning to a cached pagination page does not
- * re-download thumbnails. Do not revoke while paths may still be shown.
- */
-const blobUrlByPath = new Map<string, string>();
-const blobInflightByPath = new Map<string, Promise<string>>();
+import {
+  clearBlobInflight,
+  getBlobInflight,
+  getCachedBlobUrl,
+  retainBlobPath,
+  releaseBlobPath,
+  setBlobInflight,
+  setCachedBlobUrl,
+} from "@/lib/media/blob-cache";
 
-function loadBlobUrl(path: string): Promise<string> {
-  const hit = blobUrlByPath.get(path);
+function loadBlobUrl(path: string, variant: "thumb" | "original"): Promise<string> {
+  const hit = getCachedBlobUrl(path);
   if (hit) return Promise.resolve(hit);
-  const pending = blobInflightByPath.get(path);
+  const pending = getBlobInflight(path);
   if (pending) return pending;
   const request = getBlob(ref(getFirebaseStorage(), path))
     .then((blob) => {
-      const existing = blobUrlByPath.get(path);
+      const existing = getCachedBlobUrl(path);
       if (existing) return existing;
       const objectUrl = URL.createObjectURL(blob);
-      blobUrlByPath.set(path, objectUrl);
+      setCachedBlobUrl(
+        path,
+        objectUrl,
+        variant === "thumb" ? Math.min(blob.size, 512_000) : blob.size,
+      );
       return objectUrl;
     })
     .finally(() => {
-      blobInflightByPath.delete(path);
+      clearBlobInflight(path);
     });
-  blobInflightByPath.set(path, request);
+  setBlobInflight(path, request);
   return request;
 }
 
@@ -69,7 +75,7 @@ export function SecureStorageImage({
       ? storagePath
       : "";
 
-  const cachedPrimary = primary ? blobUrlByPath.get(primary) : undefined;
+  const cachedPrimary = primary ? getCachedBlobUrl(primary) : undefined;
   const [url, setUrl] = useState(cachedPrimary || "");
   const [failed, setFailed] = useState(false);
 
@@ -83,8 +89,8 @@ export function SecureStorageImage({
     }
 
     const immediate =
-      (primary && blobUrlByPath.get(primary)) ||
-      (secondary && blobUrlByPath.get(secondary)) ||
+      (primary && getCachedBlobUrl(primary)) ||
+      (secondary && getCachedBlobUrl(secondary)) ||
       "";
     if (immediate) {
       setFailed(false);
@@ -98,7 +104,7 @@ export function SecureStorageImage({
     void (async () => {
       if (primary) {
         try {
-          const next = await loadBlobUrl(primary);
+          const next = await loadBlobUrl(primary, variant);
           if (!active) return;
           setUrl(next);
           return;
@@ -108,7 +114,7 @@ export function SecureStorageImage({
       }
       if (secondary) {
         try {
-          const next = await loadBlobUrl(secondary);
+          const next = await loadBlobUrl(secondary, variant);
           if (!active) return;
           setUrl(next);
           return;
@@ -127,7 +133,16 @@ export function SecureStorageImage({
       active = false;
       // Do not revoke — remounts / cached pages reuse blobUrlByPath.
     };
-  }, [primary, secondary, fallbackUrl]);
+  }, [primary, secondary, fallbackUrl, variant]);
+
+  useEffect(() => {
+  if (primary) retainBlobPath(primary);
+  if (secondary) retainBlobPath(secondary);
+  return () => {
+    if (primary) releaseBlobPath(primary);
+    if (secondary) releaseBlobPath(secondary);
+  };
+  }, [primary, secondary]);
 
   if (failed) return <span>Unavailable</span>;
   if (!url) return <span>Loading…</span>;

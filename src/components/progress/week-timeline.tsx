@@ -16,6 +16,7 @@ import {
   STAGE_BAR_COLORS,
   STAGE_BAR_COLOR_SWATCHES,
 } from "@/lib/constants";
+import { newClientDraftScheduleStageId } from "@/lib/schedule-persist-draft";
 import {
   createScheduleItem,
   deleteScheduleItem,
@@ -24,6 +25,12 @@ import {
   setAllBarColors,
   updateScheduleItem,
 } from "@/lib/services/schedule";
+import {
+  findMatchingExistingName,
+  isStageNameTaken,
+  suggestNumberedStageName,
+} from "@/lib/stage-name-duplicate";
+import { ConfirmDialog } from "@/components/ui";
 import type { Project, ScheduleItem } from "@/lib/types";
 import {
   dateKeyFromWeekEnd,
@@ -78,17 +85,28 @@ export function WeekTimeline({
   project,
   stages,
   editable = false,
+  deferWrites = false,
   onChanged,
 }: {
   project: Project;
   stages: ScheduleItem[];
   editable?: boolean;
+  /** When true, timeline edits stay local until parent Save flushes. */
+  deferWrites?: boolean;
   onChanged?: (stages: ScheduleItem[]) => void;
 }) {
   const workspaceId = project.workspaceId || project.companyId;
   const [localStages, setLocalStages] = useState(stages);
   const [customEditingId, setCustomEditingId] = useState<string | null>(null);
   const [customName, setCustomName] = useState("");
+  const [customNameError, setCustomNameError] = useState("");
+  const [duplicateDialog, setDuplicateDialog] = useState<{
+    stage: ScheduleItem;
+    enteredName: string;
+    existingLabel: string;
+    suggestedName: string;
+  } | null>(null);
+  const customInputRef = useRef<HTMLInputElement | null>(null);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [colorPickerId, setColorPickerId] = useState<string | null>(null);
@@ -102,6 +120,18 @@ export function WeekTimeline({
   useEffect(() => {
     setLocalStages(stages);
   }, [stages]);
+
+  useEffect(() => {
+    if (!customEditingId) return;
+    const id = requestAnimationFrame(() => {
+      const el = customInputRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    });
+    return () => cancelAnimationFrame(id);
+  }, [customEditingId]);
 
   useEffect(() => {
     if (!colorPickerId) return;
@@ -145,11 +175,18 @@ export function WeekTimeline({
     [weekCount],
   );
 
+  const publishLocal = useCallback(
+    (next: ScheduleItem[]) => {
+      setLocalStages(next);
+      onChanged?.(next);
+    },
+    [onChanged],
+  );
+
   const refresh = useCallback(async () => {
     const next = await listSchedule(project.id, { workspaceId });
-    setLocalStages(next);
-    onChanged?.(next);
-  }, [project.id, workspaceId, onChanged]);
+    publishLocal(next);
+  }, [project.id, workspaceId, publishLocal]);
 
   function setRangeFor(stageId: string, range: Range | null) {
     if (!range) {
@@ -173,6 +210,27 @@ export function WeekTimeline({
       const plannedEndDate = dateKeyFromWeekEnd(origin, 0, weekCount);
       const barColor =
         STAGE_BAR_COLORS[localStages.length % STAGE_BAR_COLORS.length].value;
+      if (deferWrites) {
+        const now = new Date().toISOString();
+        const ws = workspaceId || project.workspaceId || project.companyId || "";
+        const row: ScheduleItem = {
+          id: newClientDraftScheduleStageId(),
+          projectId: project.id,
+          companyId: ws,
+          name,
+          source: preset ? "preset" : "custom",
+          plannedStartDate,
+          plannedEndDate,
+          status: "not_started",
+          barColor,
+          clientVisible: true,
+          sortOrder: localStages.length,
+          createdAt: now,
+          updatedAt: now,
+        };
+        publishLocal([...localStages, row]);
+        return;
+      }
       await createScheduleItem(
         project.id,
         {
@@ -195,15 +253,21 @@ export function WeekTimeline({
   async function setBarColor(stage: ScheduleItem, barColor: string) {
     setSavingId(stage.id);
     try {
+      const next = localStages.map((s) =>
+        s.id === stage.id ? { ...s, barColor } : s,
+      );
+      if (deferWrites) {
+        publishLocal(next);
+        setColorPickerId(null);
+        return;
+      }
       await updateScheduleItem(
         project.id,
         stage.id,
         { barColor },
         workspaceId,
       );
-      setLocalStages((prev) =>
-        prev.map((s) => (s.id === stage.id ? { ...s, barColor } : s)),
-      );
+      publishLocal(next);
       setColorPickerId(null);
       await refresh();
     } finally {
@@ -215,13 +279,19 @@ export function WeekTimeline({
     if (!localStages.length) return;
     setApplyingAllColor(true);
     try {
+      const next = localStages.map((s) => ({ ...s, barColor }));
+      if (deferWrites) {
+        publishLocal(next);
+        setColorPickerId(null);
+        return;
+      }
       await setAllBarColors(
         project.id,
         localStages.map((s) => s.id),
         barColor,
         workspaceId,
       );
-      setLocalStages((prev) => prev.map((s) => ({ ...s, barColor })));
+      publishLocal(next);
       setColorPickerId(null);
       await refresh();
     } finally {
@@ -229,22 +299,35 @@ export function WeekTimeline({
     }
   }
 
-  async function renameStage(stage: ScheduleItem, nextName: string) {
-    const name = nextName.trim();
-    if (!name || name === stage.name) return;
-    if (
-      localStages.some(
-        (s) =>
-          s.id !== stage.id && s.name.toLowerCase() === name.toLowerCase(),
-      )
-    ) {
-      return;
+  async function persistStageName(stage: ScheduleItem, rawName: string) {
+    const others = localStages
+      .filter((s) => s.id !== stage.id)
+      .map((s) => s.name);
+    let name = rawName.trim();
+    if (isStageNameTaken(name, others)) {
+      name = suggestNumberedStageName(name, others);
     }
+    if (!name || name === stage.name) return;
     setSavingId(stage.id);
     try {
       const isPreset = (COMMON_STAGE_OPTIONS as readonly string[]).includes(
         name,
       );
+      const next = localStages.map((s) =>
+        s.id === stage.id
+          ? {
+              ...s,
+              name,
+              source: (isPreset ? "preset" : "custom") as
+                | "preset"
+                | "custom",
+            }
+          : s,
+      );
+      if (deferWrites) {
+        publishLocal(next);
+        return;
+      }
       await updateScheduleItem(
         project.id,
         stage.id,
@@ -260,8 +343,79 @@ export function WeekTimeline({
     }
   }
 
+  async function renameStage(stage: ScheduleItem, nextName: string) {
+    const name = nextName.trim();
+    if (!name || name === stage.name) return;
+    const others = localStages
+      .filter((s) => s.id !== stage.id)
+      .map((s) => s.name);
+    if (isStageNameTaken(name, others)) return;
+    await persistStageName(stage, name);
+  }
+
+  async function commitCustomStageName(stage: ScheduleItem) {
+    const name = customName.trim();
+    if (!name) {
+      setCustomNameError("Enter a stage name.");
+      return;
+    }
+    setCustomNameError("");
+    if (name === stage.name) {
+      setCustomEditingId(null);
+      return;
+    }
+    const others = localStages
+      .filter((s) => s.id !== stage.id)
+      .map((s) => s.name);
+    if (!isStageNameTaken(name, others)) {
+      await persistStageName(stage, name);
+      setCustomEditingId(null);
+      return;
+    }
+    const existingLabel =
+      findMatchingExistingName(name, others) ??
+      name;
+    const suggestedName = suggestNumberedStageName(name, others);
+    setDuplicateDialog({
+      stage,
+      enteredName: name,
+      existingLabel,
+      suggestedName,
+    });
+  }
+
+  function cancelCustomStageEdit() {
+    setCustomEditingId(null);
+    setCustomName("");
+    setCustomNameError("");
+  }
+
+  function resumeCustomNameEdit() {
+    setDuplicateDialog(null);
+    requestAnimationFrame(() => {
+      const el = customInputRef.current;
+      if (!el) return;
+      el.focus();
+      el.select();
+    });
+  }
+
+  async function confirmDuplicateStageName() {
+    if (!duplicateDialog) return;
+    const { stage, suggestedName } = duplicateDialog;
+    setDuplicateDialog(null);
+    await persistStageName(stage, suggestedName);
+    setCustomEditingId(null);
+    setCustomName("");
+    setCustomNameError("");
+  }
+
   async function applyOrder(next: ScheduleItem[]) {
-    setLocalStages(next);
+    if (deferWrites) {
+      publishLocal(next);
+      return;
+    }
+    publishLocal(next);
     await reorderStages(
       project.id,
       next.map((s) => s.id),
@@ -303,6 +457,10 @@ export function WeekTimeline({
     }
     setSavingId(stage.id);
     try {
+      if (deferWrites) {
+        publishLocal(localStages.filter((s) => s.id !== stage.id));
+        return;
+      }
       await deleteScheduleItem(project.id, stage.id, workspaceId);
       await refresh();
     } finally {
@@ -315,6 +473,13 @@ export function WeekTimeline({
     const plannedEndDate = dateKeyFromWeekEnd(origin, end, weekCount);
     setSavingId(stageId);
     try {
+      const next = localStages.map((s) =>
+        s.id === stageId ? { ...s, plannedStartDate, plannedEndDate } : s,
+      );
+      if (deferWrites) {
+        publishLocal(next);
+        return;
+      }
       await updateScheduleItem(
         project.id,
         stageId,
@@ -324,11 +489,7 @@ export function WeekTimeline({
         },
         workspaceId,
       );
-      setLocalStages((prev) =>
-        prev.map((s) =>
-          s.id === stageId ? { ...s, plannedStartDate, plannedEndDate } : s,
-        ),
-      );
+      publishLocal(next);
       await refresh();
     } finally {
       setSavingId(null);
@@ -602,6 +763,7 @@ export function WeekTimeline({
                           onChange={(e) => {
                             const value = e.target.value;
                             if (value === CUSTOM_VALUE) {
+                              setCustomNameError("");
                               setCustomEditingId(stage.id);
                               setCustomName(nameInPresets ? "" : stage.name);
                               return;
@@ -624,28 +786,49 @@ export function WeekTimeline({
                       </div>
                       {customEditingId === stage.id ? (
                         <div className="site-week-timeline-custom">
-                          <input
-                            className="site-input"
-                            value={customName}
-                            placeholder="Custom stage name"
-                            onChange={(e) => setCustomName(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                void renameStage(stage, customName).then(() =>
-                                  setCustomEditingId(null),
-                                );
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <input
+                              ref={
+                                customEditingId === stage.id
+                                  ? customInputRef
+                                  : undefined
                               }
-                            }}
-                          />
+                              className="site-input"
+                              value={customName}
+                              placeholder="Custom stage name"
+                              aria-invalid={Boolean(customNameError)}
+                              onChange={(e) => {
+                                setCustomName(e.target.value);
+                                if (customNameError) setCustomNameError("");
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  cancelCustomStageEdit();
+                                  return;
+                                }
+                                if (
+                                  e.key === "Enter" &&
+                                  !e.nativeEvent.isComposing
+                                ) {
+                                  e.preventDefault();
+                                  void commitCustomStageName(stage);
+                                }
+                              }}
+                            />
+                            {customNameError ? (
+                              <p
+                                className="site-week-timeline-custom-error"
+                                role="alert"
+                              >
+                                {customNameError}
+                              </p>
+                            ) : null}
+                          </div>
                           <button
                             type="button"
                             className="site-chip"
-                            onClick={() => {
-                              void renameStage(stage, customName).then(() =>
-                                setCustomEditingId(null),
-                              );
-                            }}
+                            onClick={() => void commitCustomStageName(stage)}
                           >
                             Save
                           </button>
@@ -760,6 +943,30 @@ export function WeekTimeline({
           ) : null}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(duplicateDialog)}
+        title="Stage already exists"
+        description={
+          duplicateDialog ? (
+            <>
+              A stage named &ldquo;{duplicateDialog.existingLabel}&rdquo; already
+              exists.
+              <br />
+              <br />
+              Would you like to create another stage as &ldquo;
+              {duplicateDialog.suggestedName}&rdquo;?
+            </>
+          ) : null
+        }
+        cancelLabel="Edit name"
+        confirmLabel="Create anyway"
+        busy={Boolean(
+          duplicateDialog && savingId === duplicateDialog.stage.id,
+        )}
+        onCancel={resumeCustomNameEdit}
+        onConfirm={() => void confirmDuplicateStageName()}
+      />
     </div>
   );
 }

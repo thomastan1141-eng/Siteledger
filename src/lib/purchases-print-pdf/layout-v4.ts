@@ -1,0 +1,57 @@
+// PDF points. Top-left origin. All text y values are baselines.
+export const V4 = {
+  page: { width: 595.27559, height: 841.88976, ink: "#000000", paper: "#FFFFFF" },
+  logo: { x: 25, top: 24.5, width: 136, height: 30.5, green: "#92AA23" },
+  company: {
+    text: "Starry Home Pte Ltd",
+    x: 27,
+    y: 70,
+    size: 10.5,
+    bold: true,
+    align: "left" as const,
+  },
+  title: { x: 569, y: 43, size: 20, bold: true, align: "right" as const },
+  address: { x: 569, y: 69, size: 11, bold: true, align: "right" as const },
+  grid: {
+    x: [26, 59, 159, 367, 433, 569],
+    widths: [33, 100, 208, 66, 136],
+    top: 87,
+    bodyTop: 113,
+    vertical: 0.75,
+    horizontalWidth: 543.75,
+    headerRule: 1,
+    bodyRule: 0.8,
+    rowHeight: 112,
+    rowsPerPage: 6,
+    bottom: 785,
+  },
+  headers: {
+    text: ["S/N", "PHOTO", "DESCRIPTION", "QUANTITY", "LOCATION"],
+    x: [42.5, 109, 168, 400, 442],
+    align: ["center", "center", "left", "center", "left"] as const,
+    y: 103,
+    size: 8.4,
+    bold: true,
+  },
+  serial: { x: 42.5, dy: 3.4, size: 10, bold: true, align: "center" as const },
+  photo: { x: 65, dy: -45, width: 88, height: 90, fit: "contain" as const },
+  description: {
+    x: 168,
+    maxWidth: 190,
+    name: 11.6,
+    spec: 9.3,
+    body: 10.3,
+    sectionStep: 16,
+    lineStep: 13,
+    dy: 3,
+  },
+  quantity: { x: 400, dy: 6, size: 18, bold: true, align: "center" as const },
+  location: { x: 442, maxWidth: 118, size: 10, lineStep: 13, dy: 3 },
+  footer: { y: 810, dateX: 26, dateSize: 9, brandX: 298, brandSize: 7, pageX: 569, pageSize: 9 },
+} as const;
+
+export const SCHEDULE_TITLES = {
+  LIGHTING: "Lighting Schedule",
+  KITCHEN_APPLIANCES: "Kitchen Appliances Schedule",
+  BATHROOM_SANITARY: "Bathroom Sanitary Schedule",
+} as const;

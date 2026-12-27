@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { AUTH_BYPASS } from "@/lib/demo";
+import { resolvePortalClientForProfile } from "@/lib/use-portal-client";
 import { SiteSpinner } from "@/components/progress/primitives";
 
 export default function HomePage() {
@@ -20,7 +21,16 @@ export default function HomePage() {
       router.replace("/login");
       return;
     }
-    router.replace("/dashboard");
+    let cancelled = false;
+    (async () => {
+      const client = await resolvePortalClientForProfile(profile);
+      if (!cancelled) {
+        router.replace(client ? "/projects" : "/dashboard");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [loading, profile, router]);
 
   return <SiteSpinner label="Opening site progress…" />;

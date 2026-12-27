@@ -189,6 +189,7 @@ export default function ClientOverviewPage() {
         )}
         <div style={{ marginTop: 18 }}>
           <MonthWorkCalendar
+            project={project}
             projectId={project.id}
             workspaceId={project.workspaceId || project.companyId}
             stages={ordered}

@@ -13,6 +13,8 @@ import { Button, Card, DataTable } from "@/components/ui";
 import { getOverviewDisplayImage } from "@/lib/project-3d";
 import { useAuth } from "@/lib/auth-context";
 import { fetchMyProjects } from "@/lib/services/projects";
+import { cachedDashboardAlerts } from "@/lib/cache/cached-data";
+import { peekProjectDirectoryFull } from "@/lib/services/project-directory";
 import { buildDashboardAlerts } from "@/lib/services/reminders";
 import type { Project } from "@/lib/types";
 import {
@@ -45,12 +47,18 @@ export default function DashboardPage() {
     }
     let cancelled = false;
     (async () => {
-      setLoading(true);
+      const cached = peekProjectDirectoryFull(profile.uid, "staff");
+      if (cached?.length) {
+        setProjects(cached);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
       try {
         const all = await fetchMyProjects();
         if (cancelled) return;
         setProjects(all);
-        setAlerts(await buildDashboardAlerts(all));
+        setAlerts(await cachedDashboardAlerts(profile.uid, all));
       } catch {
         if (!cancelled) {
           setProjects([]);
@@ -86,7 +94,23 @@ export default function DashboardPage() {
     [projects],
   );
 
-  if (loading) return <SiteSpinner />;
+  if (loading && !projects.length) {
+    return (
+      <div>
+        <SitePageHeader
+          kicker="Today"
+          title={todayLabel()}
+          description="Loading your dashboard…"
+        />
+        <SiteSection title="Projects" description="">
+          <div className="sl-projects-skeleton" aria-hidden>
+            <div className="sl-projects-skeleton-row" />
+            <div className="sl-projects-skeleton-row" />
+          </div>
+        </SiteSection>
+      </div>
+    );
+  }
 
   const missingToday = alerts.filter((a) => a.type === "missing_today").length;
   const scheduleWatch = alerts.filter(

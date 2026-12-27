@@ -1,6 +1,8 @@
 import "server-only";
 
+import { FieldPath } from "firebase-admin/firestore";
 import { getAdminDb } from "@/lib/firebase-admin";
+import { assertWorkspaceAdmin } from "@/lib/server/invitations";
 import {
   EMPTY_COLLEAGUE_PERMISSIONS,
   OWNER_PERMISSIONS,
@@ -16,6 +18,12 @@ import type {
   ProjectAccessLevel,
   ProjectStatus,
 } from "@/lib/types";
+import {
+  advanceDiscoveryCursor,
+  compareProjectsDesc,
+  mergeDiscoveryPage,
+  sliceOwnedMemoryBatch,
+} from "@/lib/server/project-discovery-pagination";
 
 /**
  * Normalize a member record into one concrete effectivePermissions map —
@@ -176,8 +184,458 @@ function isProjectMemberDoc(
  * everything they hold an ACTIVE project membership for. Never consults
  * users/{uid}.role, company admin, or workspace owner status.
  */
+export const PROJECT_PAGE_SIZE = 30;
+
+export type ProjectsPageCursor = {
+  lastCreatedAt: string;
+  lastId: string;
+};
+
+export type DiscoveryPageCursor = {
+  owned: ProjectsPageCursor | null;
+  sharedIndex: number;
+  ownedOffset: number;
+};
+
+export function encodePageCursor(
+  cursor: ProjectsPageCursor | DiscoveryPageCursor | null,
+): string | null {
+  if (!cursor) return null;
+  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
+}
+
+export function decodePageCursor(
+  raw: string | null | undefined,
+): ProjectsPageCursor | DiscoveryPageCursor | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(
+      Buffer.from(raw, "base64url").toString("utf8"),
+    ) as ProjectsPageCursor | DiscoveryPageCursor;
+  } catch {
+    return null;
+  }
+}
+
+async function loadSharedDirectoryProjects(
+  uid: string,
+  ownedKeys: Set<string>,
+): Promise<DirectoryProject[]> {
+  const db = getAdminDb();
+  const memberSnap = await db
+    .collectionGroup("members")
+    .where("uid", "==", uid)
+    .where("status", "==", "ACTIVE")
+    .get();
+
+  const sharedCandidates = memberSnap.docs
+    .filter((d) => isProjectMemberDoc(d.id, uid, d.data() || {}))
+    .map((d) => d.data() || {})
+    .map((data) => ({
+      workspaceId: String(data.workspaceId),
+      projectId: String(data.projectId),
+      ...memberHint(data),
+    }))
+    .filter(
+      (c) =>
+        c.workspaceId &&
+        c.projectId &&
+        !ownedKeys.has(`${c.workspaceId}:${c.projectId}`),
+    );
+
+  const sharedProjects = await Promise.all(
+    sharedCandidates.map(async (candidate) => {
+      const { workspaceId, projectId } = candidate;
+      try {
+        const snap = await db
+          .doc(`companies/${workspaceId}/projects/${projectId}`)
+          .get();
+        if (!snap.exists) return null;
+        const data = snap.data() || {};
+        if (
+          !LISTABLE_STATUSES.includes((data.status as ProjectStatus) || "upcoming")
+        ) {
+          return null;
+        }
+        const project = mapProjectDoc(workspaceId, projectId, data);
+        return {
+          key: `${workspaceId}:${projectId}`,
+          row: {
+            ...(candidate.memberType === "CLIENT"
+              ? stripInternalFieldsForClient(project)
+              : project),
+            isOwner: false,
+            memberType: candidate.memberType,
+            accessLevel: candidate.accessLevel,
+            permissionPreset: candidate.permissionPreset,
+            effectivePermissions: candidate.effectivePermissions,
+          } satisfies DirectoryProject,
+        };
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  return sharedProjects
+    .filter(Boolean)
+  .map((e) => e!.row)
+    .sort(compareProjectsDesc);
+}
+
+async function fetchOwnedProjectsPage(
+  uid: string,
+  pageSize: number,
+  ownedCursor: ProjectsPageCursor | null,
+): Promise<{
+  items: DirectoryProject[];
+  nextOwnedCursor: ProjectsPageCursor | null;
+  hasMoreOwned: boolean;
+}> {
+  const db = getAdminDb();
+  const collected: DirectoryProject[] = [];
+  let cursor = ownedCursor;
+  let lastDoc: FirebaseFirestore.DocumentSnapshot | null = null;
+  let hasMoreOwned = false;
+
+  while (collected.length < pageSize + 1) {
+    let q = db
+      .collectionGroup("projects")
+      .where("createdBy", "==", uid)
+      .orderBy("createdAt", "desc")
+      .orderBy(FieldPath.documentId(), "desc")
+      .limit(pageSize + 1 - collected.length);
+    if (cursor) {
+      q = q.startAfter(cursor.lastCreatedAt, cursor.lastId);
+    }
+    const snap = await q.get();
+    if (snap.empty) break;
+    for (const doc of snap.docs) {
+      lastDoc = doc;
+      const data = doc.data() || {};
+      const workspaceId = String(data.workspaceId || data.companyId || "");
+      if (!workspaceId) continue;
+      if (
+        !LISTABLE_STATUSES.includes((data.status as ProjectStatus) || "upcoming")
+      ) {
+        continue;
+      }
+      const project = mapProjectDoc(workspaceId, doc.id, data);
+      collected.push({
+        ...project,
+        isOwner: true,
+        memberType: "OWNER",
+        permissionPreset: "OWNER",
+        effectivePermissions: { ...OWNER_PERMISSIONS },
+      });
+      if (collected.length >= pageSize + 1) break;
+    }
+    if (snap.docs.length < pageSize + 1 - collected.length) break;
+    if (lastDoc) {
+      cursor = {
+        lastCreatedAt: String(lastDoc.data()?.createdAt || ""),
+        lastId: lastDoc.id,
+      };
+    }
+  }
+
+  hasMoreOwned = collected.length > pageSize;
+  const items = collected.slice(0, pageSize);
+  const nextOwnedCursor =
+    hasMoreOwned && lastDoc
+      ? {
+          lastCreatedAt: String(lastDoc.data()?.createdAt || ""),
+          lastId: lastDoc.id,
+        }
+      : null;
+  return { items, nextOwnedCursor, hasMoreOwned };
+}
+
+async function userHasCreatedProjects(uid: string): Promise<boolean> {
+  const snap = await getAdminDb()
+    .collectionGroup("projects")
+    .where("createdBy", "==", uid)
+    .limit(1)
+    .get();
+  return !snap.empty;
+}
+
+function shouldUseOwnedMemoryFallback(err: unknown): boolean {
+  const code = (err as { code?: number | string })?.code;
+  const message = String((err as Error)?.message || "").toLowerCase();
+  if (code === 9 || code === "failed-precondition") return true;
+  if (message.includes("requires an index")) return true;
+  if (message.includes("index is building")) return true;
+  return false;
+}
+
+async function loadAllOwnedDirectoryProjects(
+  uid: string,
+): Promise<DirectoryProject[]> {
+  const db = getAdminDb();
+  const snap = await db
+    .collectionGroup("projects")
+    .where("createdBy", "==", uid)
+    .get();
+  const all: DirectoryProject[] = [];
+  for (const doc of snap.docs) {
+    const data = doc.data() || {};
+    const workspaceId = String(data.workspaceId || data.companyId || "");
+    if (!workspaceId) continue;
+    if (
+      !LISTABLE_STATUSES.includes((data.status as ProjectStatus) || "upcoming")
+    ) {
+      continue;
+    }
+    const project = mapProjectDoc(workspaceId, doc.id, data);
+    all.push({
+      ...project,
+      isOwner: true,
+      memberType: "OWNER",
+      permissionPreset: "OWNER",
+      effectivePermissions: { ...OWNER_PERMISSIONS },
+    });
+  }
+  all.sort(compareProjectsDesc);
+  return all;
+}
+
+async function fetchOwnedProjectsMemoryPage(
+  uid: string,
+  batchSize: number,
+  ownedCursor: ProjectsPageCursor | null,
+): Promise<{
+  items: DirectoryProject[];
+  nextOwnedCursor: ProjectsPageCursor | null;
+  hasMoreOwned: boolean;
+}> {
+  const sorted = await loadAllOwnedDirectoryProjects(uid);
+  return sliceOwnedMemoryBatch(
+    sorted,
+    batchSize,
+    ownedCursor,
+  ) as {
+    items: DirectoryProject[];
+    nextOwnedCursor: ProjectsPageCursor | null;
+    hasMoreOwned: boolean;
+  };
+}
+
+function paginateSharedOnly(
+  shared: DirectoryProject[],
+  cursor: DiscoveryPageCursor,
+  pageSize: number,
+) {
+  const start = cursor.sharedIndex;
+  const page = shared.slice(start, start + pageSize);
+  const hasMore = start + pageSize < shared.length;
+  const nextCursor = hasMore
+    ? encodePageCursor({
+        owned: null,
+        sharedIndex: start + pageSize,
+        ownedOffset: 0,
+      })
+    : null;
+  return { projects: page, nextCursor, hasMore };
+}
+
+/** Cursor-paginated discovery list (owned + shared merge). */
+export async function listProjectsDiscoveryPage(input: {
+  uid: string;
+  pageSize?: number;
+  cursor?: DiscoveryPageCursor | null;
+  includeShareCounts?: boolean;
+}): Promise<{
+  projects: DirectoryProject[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}> {
+  const pageSize = input.pageSize ?? PROJECT_PAGE_SIZE;
+  const discoveryCursor: DiscoveryPageCursor = input.cursor || {
+    owned: null,
+    sharedIndex: 0,
+    ownedOffset: 0,
+  };
+
+  const ownsProjects = await userHasCreatedProjects(input.uid);
+  const ownedKeysForDedupe = new Set<string>();
+
+  if (!ownsProjects) {
+    const shared = await loadSharedDirectoryProjects(input.uid, ownedKeysForDedupe);
+    const sharedPage = paginateSharedOnly(shared, discoveryCursor, pageSize);
+    if (input.includeShareCounts && sharedPage.projects.length) {
+      await attachShareCounts(sharedPage.projects);
+    }
+    return sharedPage;
+  }
+
+  const ownedBatchSize = pageSize + discoveryCursor.ownedOffset + 1;
+  let ownedPage: Awaited<ReturnType<typeof fetchOwnedProjectsPage>>;
+  try {
+    ownedPage = await fetchOwnedProjectsPage(
+      input.uid,
+      ownedBatchSize,
+      discoveryCursor.owned,
+    );
+  } catch (err) {
+    if (!shouldUseOwnedMemoryFallback(err)) {
+      throw err;
+    }
+    console.warn(
+      "[listProjectsDiscoveryPage] indexed owned query failed; using memory page",
+      err,
+    );
+    ownedPage = await fetchOwnedProjectsMemoryPage(
+      input.uid,
+      ownedBatchSize,
+      discoveryCursor.owned,
+    );
+  }
+
+  const ownedSlice = ownedPage.items.slice(discoveryCursor.ownedOffset);
+  for (const p of ownedPage.items) {
+    ownedKeysForDedupe.add(`${p.workspaceId || p.companyId}:${p.id}`);
+  }
+  const shared = await loadSharedDirectoryProjects(
+    input.uid,
+    ownedKeysForDedupe,
+  );
+
+  const merged = mergeDiscoveryPage(
+    ownedSlice,
+    shared,
+    discoveryCursor.sharedIndex,
+    pageSize,
+  );
+
+  const { nextCursor: rawNext, hasMore } = advanceDiscoveryCursor({
+    discoveryCursor,
+    pageSize,
+    ownedPage,
+    merged,
+    sharedLength: shared.length,
+  });
+
+  const nextCursor = hasMore
+    ? encodePageCursor(rawNext!)
+    : null;
+
+  if (input.includeShareCounts) {
+    await attachShareCounts(merged.page);
+  }
+
+  return { projects: merged.page, nextCursor, hasMore };
+}
+
+async function attachShareCounts(projects: DirectoryProject[]) {
+  const db = getAdminDb();
+  await Promise.all(
+    projects
+      .filter((p) => p.isOwner)
+      .map(async (p) => {
+        try {
+          const ws = p.workspaceId || p.companyId;
+          const membersSnap = await db
+            .collection(`companies/${ws}/projects/${p.id}/members`)
+            .where("status", "==", "ACTIVE")
+            .get();
+          p.sharedActiveCount = membersSnap.docs.filter(
+            (d) => d.id !== p.createdBy,
+          ).length;
+        } catch {
+          p.sharedActiveCount = 0;
+        }
+      }),
+  );
+}
+
+/** Workspace-scoped paginated list (workspace admin). */
+export async function listWorkspaceProjectsPage(input: {
+  actorUid: string;
+  workspaceId: string;
+  pageSize?: number;
+  cursor?: ProjectsPageCursor | null;
+  createdByUid?: string | null;
+  includeShareCounts?: boolean;
+}): Promise<{
+  projects: DirectoryProject[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}> {
+  await assertWorkspaceAdmin(input.actorUid, input.workspaceId);
+  const db = getAdminDb();
+  const pageSize = input.pageSize ?? PROJECT_PAGE_SIZE;
+  const collected: DirectoryProject[] = [];
+  let cursor = input.cursor || null;
+  let lastDoc: FirebaseFirestore.DocumentSnapshot | null = null;
+
+  while (collected.length < pageSize + 1) {
+    const col = db.collection(`companies/${input.workspaceId}/projects`);
+    let q = input.createdByUid
+      ? col
+          .where("createdBy", "==", input.createdByUid)
+          .orderBy("createdAt", "desc")
+          .orderBy(FieldPath.documentId(), "desc")
+      : col
+          .orderBy("createdAt", "desc")
+          .orderBy(FieldPath.documentId(), "desc");
+    q = q.limit(pageSize + 1 - collected.length);
+    if (cursor) {
+      q = q.startAfter(cursor.lastCreatedAt, cursor.lastId);
+    }
+    const snap = await q.get();
+    if (snap.empty) break;
+    for (const doc of snap.docs) {
+      lastDoc = doc;
+      const data = doc.data() || {};
+      if (
+        !LISTABLE_STATUSES.includes((data.status as ProjectStatus) || "upcoming")
+      ) {
+        continue;
+      }
+      const project = mapProjectDoc(input.workspaceId, doc.id, data);
+      collected.push({
+        ...project,
+        isOwner: project.createdBy === input.actorUid,
+        memberType: project.createdBy === input.actorUid ? "OWNER" : "COLLEAGUE",
+        permissionPreset:
+          project.createdBy === input.actorUid ? "OWNER" : "EDITOR",
+        effectivePermissions:
+          project.createdBy === input.actorUid
+            ? { ...OWNER_PERMISSIONS }
+            : permissionsForPreset("EDITOR"),
+      });
+      if (collected.length >= pageSize + 1) break;
+    }
+    if (snap.docs.length < pageSize + 1 - collected.length) break;
+    if (lastDoc) {
+      cursor = {
+        lastCreatedAt: String(lastDoc.data()?.createdAt || ""),
+        lastId: lastDoc.id,
+      };
+    }
+  }
+
+  const hasMore = collected.length > pageSize;
+  const projects = collected.slice(0, pageSize);
+  const nextCursor =
+    hasMore && lastDoc
+    ? encodePageCursor({
+        lastCreatedAt: String(lastDoc.data()?.createdAt || ""),
+        lastId: lastDoc.id,
+      })
+    : null;
+
+  if (input.includeShareCounts) {
+    await attachShareCounts(projects);
+  }
+
+  return { projects, nextCursor, hasMore };
+}
+
 export async function listProjectsForUser(
   uid: string,
+  options?: { includeShareCounts?: boolean },
 ): Promise<DirectoryProject[]> {
   const db = getAdminDb();
 
@@ -264,29 +722,11 @@ export async function listProjectsForUser(
 
   const results = Array.from(byKey.values());
 
-  // Shared-active count (excludes creator) for owned projects only.
-  await Promise.all(
-    results
-      .filter((p) => p.isOwner)
-      .map(async (p) => {
-        try {
-          const ws = p.workspaceId || p.companyId;
-          const membersSnap = await db
-            .collection(`companies/${ws}/projects/${p.id}/members`)
-            .where("status", "==", "ACTIVE")
-            .get();
-          p.sharedActiveCount = membersSnap.docs.filter(
-            (d) => d.id !== p.createdBy,
-          ).length;
-        } catch {
-          p.sharedActiveCount = 0;
-        }
-      }),
-  );
+  if (options?.includeShareCounts === true) {
+    await attachShareCounts(results);
+  }
 
-  return results.sort((a, b) =>
-    String(b.createdAt || "").localeCompare(String(a.createdAt || "")),
-  );
+  return results.sort(compareProjectsDesc);
 }
 
 export type ResolvedProject = {

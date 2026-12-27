@@ -7,6 +7,7 @@ import {
 } from "@/components/progress/primitives";
 import { useAuth } from "@/lib/auth-context";
 import { fetchMyProjects } from "@/lib/services/projects";
+import { peekProjectDirectoryFull } from "@/lib/services/project-directory";
 import type { Project } from "@/lib/types";
 import { formatBytes, getProjectDisplayName } from "@/lib/utils";
 
@@ -19,6 +20,11 @@ export default function StoragePage() {
     if (!profile?.uid) {
       setLoading(false);
       return;
+    }
+    const cached = peekProjectDirectoryFull(profile.uid, "staff");
+    if (cached?.length) {
+      setProjects(cached);
+      setLoading(false);
     }
     fetchMyProjects()
       .then(setProjects)
@@ -38,7 +44,7 @@ export default function StoragePage() {
     );
   }, [projects]);
 
-  if (loading) return <SiteSpinner />;
+  if (loading && !projects.length) return <SiteSpinner />;
 
   const ranked = [...projects].sort(
     (a, b) => (b.storageBytes || 0) - (a.storageBytes || 0),

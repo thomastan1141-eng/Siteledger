@@ -6,6 +6,8 @@ import {
 
   getDocs,
 
+  orderBy,
+
   query,
 
   setDoc,
@@ -201,6 +203,70 @@ export async function listDailyPlans(
 
 }
 
+/** Inclusive yyyy-MM-dd range — scoped to one project; staff or clientVisible query. */
+export async function listDailyPlansInDateRange(
+  projectId: string,
+  options: {
+    startDate: string;
+    endDate: string;
+    workspaceId?: string;
+    clientOnly?: boolean;
+  },
+) {
+  const start = (options.startDate || "").trim();
+  const end = (options.endDate || "").trim();
+  if (!start || !end || !/^\d{4}-\d{2}-\d{2}$/.test(start)) {
+    return [] as DailyPlan[];
+  }
+  const endBound = /^\d{4}-\d{2}-\d{2}$/.test(end) ? end : start;
+  const from = start <= endBound ? start : endBound;
+  const to = start <= endBound ? endBound : start;
+
+  const ws = requireTenantId(options.workspaceId);
+  let plans: DailyPlan[];
+
+  if (AUTH_BYPASS) {
+    plans = demoPlans.filter(
+      (p) =>
+        p.projectId === projectId &&
+        p.date >= from &&
+        p.date <= to,
+    );
+    if (options.clientOnly) {
+      plans = plans.filter(isDailyPlanClientVisible);
+    }
+  } else {
+    const plansRef = collection(
+      getFirebaseDb(),
+      dailyPlansPath(projectId, ws),
+    );
+    const snap = await getDocs(
+      options.clientOnly
+        ? query(
+            plansRef,
+            where("clientVisible", "==", true),
+            where("date", ">=", from),
+            where("date", "<=", to),
+            orderBy("date", "asc"),
+          )
+        : query(
+            plansRef,
+            where("date", ">=", from),
+            where("date", "<=", to),
+            orderBy("date", "asc"),
+          ),
+    );
+    plans = snap.docs.map(
+      (d) => ({ id: d.id, ...(d.data() as Omit<DailyPlan, "id">) }) as DailyPlan,
+    );
+    if (options.clientOnly) {
+      plans = plans.filter(isDailyPlanClientVisible);
+    }
+  }
+
+  return plans.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 
 
 export async function getDailyPlan(
@@ -235,7 +301,7 @@ export async function saveDailyPlan(input: {
 
   reminder?: string;
 
-  note?: string;
+  note?: string | null;
 
   /** Defaults to true when omitted (Share with client). */
 
@@ -252,10 +318,14 @@ export async function saveDailyPlan(input: {
     : "";
   const normalizedHtml = sanitized.trim() || null;
 
-  const items = (input.items?.length
-    ? input.items
-    : htmlToLegacyItems(normalizedHtml || "")
-  )
+  const itemsSource =
+    input.items !== undefined
+      ? input.items
+      : normalizedHtml === null
+        ? []
+        : htmlToLegacyItems(normalizedHtml);
+
+  const items = itemsSource
 
     .map((item) => ({
 
@@ -275,7 +345,12 @@ export async function saveDailyPlan(input: {
 
   const existing = await getDailyPlan(input.projectId, input.date, ws);
 
-
+  const resolvedNote =
+    input.note !== undefined
+      ? input.note?.trim() || null
+      : normalizedHtml === null
+        ? null
+        : existing?.note?.trim() || null;
 
   const plan = sanitizeForFirestore({
 
@@ -297,7 +372,7 @@ export async function saveDailyPlan(input: {
 
     reminder: input.reminder?.trim() ?? existing?.reminder ?? null,
 
-    note: input.note?.trim() ?? existing?.note ?? null,
+    note: resolvedNote,
 
     createdAt: existing?.createdAt || now,
 

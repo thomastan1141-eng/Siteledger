@@ -1,0 +1,88 @@
+dialog.sl-work-print {
+  width: min(600px, 94vw);
+  max-height: 90dvh;
+  overflow: auto;
+  border: 1px solid #ddd;
+  border-radius: 12px;
+  padding: 22px;
+  margin: auto;
+  background: white;
+  color: #171717;
+  font: inherit;
+}
+.sl-work-print::backdrop {
+  background: #0006;
+}
+.sl-work-print h2 {
+  font-size: 19px;
+  margin: 0 0 14px;
+}
+.sl-work-print fieldset {
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.sl-work-print .year,
+.sl-work-print .controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.sl-work-print .year {
+  justify-content: center;
+  gap: 24px;
+}
+.sl-work-print .months {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 16px 0;
+}
+.sl-work-print label,
+.sl-work-print button {
+  border: 1px solid #dedbd7;
+  background: white;
+  border-radius: 5px;
+  padding: 9px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  color: inherit;
+}
+.sl-work-print input {
+  accent-color: #c2410c;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+.sl-work-print .year button {
+  padding: 3px 14px;
+  font-size: 20px;
+}
+.sl-work-print p,
+.sl-work-print span {
+  font-size: 13px;
+  color: #595959;
+}
+.sl-work-print .end {
+  justify-content: flex-end;
+}
+.sl-work-print .generate {
+  background: #c2410c;
+  color: white;
+  border-color: #c2410c;
+}
+.sl-work-print button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (max-width: 570px) {
+  .sl-work-print .months {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}

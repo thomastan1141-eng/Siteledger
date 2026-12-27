@@ -13,8 +13,12 @@ import {
 import { WeekTimeline } from "@/components/progress/week-timeline";
 import { useAuth } from "@/lib/auth-context";
 import { usePageWidth } from "@/lib/page-width";
-import { fetchProjectResolve } from "@/lib/services/projects";
-import { listSchedule, summarizeSchedule } from "@/lib/services/schedule";
+import {
+  cachedProjectResolve,
+  peekCachedProjectResolve,
+  peekProjectOverviewBundle,
+} from "@/lib/cache/cached-data";
+import { summarizeSchedule } from "@/lib/services/schedule";
 import type { ColleaguePermissions, Project, ScheduleItem } from "@/lib/types";
 import { getProjectDisplayName } from "@/lib/utils";
 
@@ -41,39 +45,65 @@ export default function SchedulePage() {
 
   useEffect(() => {
     if (!profile?.uid) return;
-    // Server-resolved: creator OR ACTIVE membership, using the Project's
-    // actual workspaceId — never the current USER's defaultWorkspaceId.
-    fetchProjectResolve(id)
+    const overview = peekProjectOverviewBundle(profile.uid, id);
+    if (overview) {
+      const resolved = overview.resolved;
+      setAccess({
+        isOwner: Boolean(resolved.isOwner),
+        memberType: resolved.memberType ?? null,
+        effectivePermissions: resolved.effectivePermissions ?? null,
+      });
+      setProject(resolved.project);
+      setSchedule(overview.schedule);
+      setLoading(false);
+    } else {
+      const resolved = peekCachedProjectResolve(profile.uid, id);
+      if (resolved?.project) {
+        setProject(resolved.project);
+        setAccess({
+          isOwner: resolved.isOwner,
+          memberType: resolved.memberType ?? null,
+          effectivePermissions: resolved.effectivePermissions ?? null,
+        });
+        setLoading(false);
+      }
+    }
+    void cachedProjectResolve(profile.uid, id)
       .then(async (resolved) => {
         const p = resolved?.project ?? null;
         const memberType = resolved?.memberType ?? null;
-        const clientOnly = memberType === "CLIENT";
         setAccess({
           isOwner: Boolean(resolved?.isOwner),
           memberType,
           effectivePermissions: resolved?.effectivePermissions ?? null,
         });
         setProject(p);
+        const bundle = peekProjectOverviewBundle(profile.uid, id);
+        if (bundle?.schedule.length) {
+          setSchedule(bundle.schedule);
+          return;
+        }
         if (!p || !resolved?.workspaceId) {
           setSchedule([]);
           return;
         }
-        try {
-          setSchedule(
-            await listSchedule(id, {
-              workspaceId: resolved.workspaceId,
-              clientOnly,
-            }),
-          );
-        } catch (err) {
-          console.error("[schedule page]", err);
-          setSchedule([]);
-        }
+        const { loadProjectOverviewBundle } = await import(
+          "@/lib/cache/cached-data"
+        );
+        const loaded = await loadProjectOverviewBundle(
+          { uid: profile.uid, projectId: id },
+          { force: false },
+        );
+        setSchedule(loaded?.schedule ?? []);
+      })
+      .catch((err) => {
+        console.error("[schedule page]", err);
+        setSchedule([]);
       })
       .finally(() => setLoading(false));
   }, [id, profile?.uid]);
 
-  if (loading) return <SiteSpinner />;
+  if (loading && !project) return <SiteSpinner />;
   if (!project) {
     return <p style={{ color: "var(--site-text-secondary)" }}>Project not found.</p>;
   }
@@ -116,15 +146,19 @@ export default function SchedulePage() {
         />
       </SiteSection>
 
-      <SiteSection title="Monthly work calendar">
+      <div style={{ marginTop: 28 }}>
         <MonthWorkCalendar
+          project={project}
           projectId={project.id}
           workspaceId={project.workspaceId}
           stages={summary.ordered}
+          projectCommenceDate={project.startDate || ""}
+          projectHandoverDate={project.contractCompletionDate || ""}
           editable={canEditSchedule}
           clientVisibleOnly={isClientMember}
+          showSectionHeading
         />
-      </SiteSection>
+      </div>
 
       {canEditSchedule ? (
         <ManageStagesDialog

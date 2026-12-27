@@ -17,10 +17,28 @@ import {
   SiteSpinner,
 } from "@/components/progress/primitives";
 
-function postLoginPath(next: string | null, mustChangePassword?: boolean) {
+import { isStaffOnlyPath } from "@/lib/portal-client";
+import { resolvePortalClientForProfile } from "@/lib/use-portal-client";
+import {
+  getDefaultLoginEmail,
+  getLoginEmailHistory,
+  recordSuccessfulLoginEmail,
+  removeLoginEmailFromHistory,
+} from "@/lib/login-email-history";
+import { ChevronDown } from "lucide-react";
+
+async function postLoginPath(
+  next: string | null,
+  mustChangePassword?: boolean,
+  profile?: Parameters<typeof resolvePortalClientForProfile>[0],
+) {
   if (mustChangePassword) return "/set-password";
-  if (next) return next;
-  return "/dashboard";
+  const client = await resolvePortalClientForProfile(profile ?? null);
+  if (next) {
+    if (client && isStaffOnlyPath(next)) return "/projects";
+    return next;
+  }
+  return client ? "/projects" : "/dashboard";
 }
 
 function LoginForm() {
@@ -42,6 +60,17 @@ function LoginForm() {
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [emailTouched, setEmailTouched] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [emailHistory, setEmailHistory] = useState<string[]>([]);
+
+  useEffect(() => {
+    setEmailHistory(getLoginEmailHistory());
+    if (!emailTouched) {
+      const def = getDefaultLoginEmail();
+      if (def) setEmail(def);
+    }
+  }, [emailTouched]);
 
   useEffect(() => {
     const reason = consumeLogoutReason();
@@ -72,7 +101,11 @@ function LoginForm() {
       return;
     }
     if (profile) {
-      router.replace(postLoginPath(params.get("next")));
+      void (async () => {
+        router.replace(
+          await postLoginPath(params.get("next"), false, profile),
+        );
+      })();
     }
   }, [
     loading,
@@ -105,7 +138,10 @@ function LoginForm() {
         router.replace("/verify-email");
         return;
       }
-      router.replace(postLoginPath(params.get("next"), p.mustChangePassword));
+      recordSuccessfulLoginEmail(email.trim());
+      router.replace(
+        await postLoginPath(params.get("next"), p.mustChangePassword, p),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
     } finally {
@@ -129,13 +165,63 @@ function LoginForm() {
     <AuthShell description="Sign in to manage your projects, site updates, media and purchases.">
       <form onSubmit={onSubmit} style={{ display: "grid", gap: 14 }}>
         <SiteField label="Email">
-          <SiteInput
-            type="email"
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-          />
+          <div style={{ position: "relative" }}>
+            <SiteInput
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(e) => {
+                setEmailTouched(true);
+                setEmail(e.target.value);
+              }}
+              onFocus={() => setHistoryOpen(false)}
+              required
+            />
+            {emailHistory.length ? (
+              <button
+                type="button"
+                className="sl-login-email-history"
+                aria-label="Show login history"
+                onClick={() => setHistoryOpen((v) => !v)}
+              >
+                <ChevronDown size={18} />
+              </button>
+            ) : null}
+            {historyOpen && emailHistory.length ? (
+              <div className="sl-login-email-menu" role="listbox">
+                {emailHistory.map((item) => (
+                  <div key={item} className="sl-login-email-menu-item">
+                    <button
+                      type="button"
+                      role="option"
+                      onClick={() => {
+                        setEmail(item);
+                        setEmailTouched(true);
+                        setHistoryOpen(false);
+                        document
+                          .querySelector<HTMLInputElement>(
+                            'input[autocomplete="current-password"]',
+                          )
+                          ?.focus();
+                      }}
+                    >
+                      {item}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${item}`}
+                      onClick={() => {
+                        removeLoginEmailFromHistory(item);
+                        setEmailHistory(getLoginEmailHistory());
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
         </SiteField>
         <SiteField label="Password">
           <div className="sl-input-password-wrap">

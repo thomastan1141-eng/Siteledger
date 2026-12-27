@@ -85,7 +85,7 @@ export function ProjectChrome({
         {visibleTabs.map((tab) => {
           const active = activeTab === tab.key;
           const label = tabLabels?.[tab.key] || tab.label;
-          if (onTabChange && tab.key !== "purchases") {
+          if (onTabChange) {
             return (
               <button
                 key={tab.key}

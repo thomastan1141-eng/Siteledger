@@ -16,12 +16,18 @@ import {
   type ManagedAccountRole,
 } from "@/lib/services/admin-users";
 import { ProjectAllocationPicker } from "@/components/accounts/project-allocation-picker";
+import { useAuth } from "@/lib/auth-context";
+import {
+  cachedAllocatableProjects,
+  peekCachedAllocatableProjects,
+} from "@/lib/cache/cached-data";
 
 type Props = {
   onCreated: () => void;
 };
 
 export function CreateAccountTab({ onCreated }: Props) {
+  const { profile } = useAuth();
   const [title, setTitle] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -30,14 +36,21 @@ export function CreateAccountTab({ onCreated }: Props) {
   const [role, setRole] = useState<ManagedAccountRole>("staff");
   const [projects, setProjects] = useState<AllocatableProject[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [loadingProjects, setLoadingProjects] = useState(true);
+  const [loadingProjects, setLoadingProjects] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
   useEffect(() => {
+    if (!profile?.uid) return;
     let cancelled = false;
-    void fetchAllocatableProjects()
+    const cached = peekCachedAllocatableProjects(profile.uid);
+    if (cached?.data?.length) {
+      setProjects(cached.data);
+    } else {
+      setLoadingProjects(true);
+    }
+    void cachedAllocatableProjects(profile.uid)
       .then((list) => {
         if (!cancelled) setProjects(list);
       })
@@ -54,7 +67,7 @@ export function CreateAccountTab({ onCreated }: Props) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [profile?.uid]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -103,8 +116,6 @@ export function CreateAccountTab({ onCreated }: Props) {
       setBusy(false);
     }
   }
-
-  if (loadingProjects) return <SiteSpinner label="Loading projects…" />;
 
   return (
     <form onSubmit={onSubmit} style={{ display: "grid", gap: 16, maxWidth: 560 }}>
@@ -171,7 +182,9 @@ export function CreateAccountTab({ onCreated }: Props) {
       </SiteField>
 
       <SiteField label="Allocate Project">
-        {projects.length === 0 ? (
+        {loadingProjects ? (
+          <SiteSpinner label="Loading projects…" />
+        ) : projects.length === 0 ? (
           <p style={{ margin: 0, fontSize: 14, color: "var(--site-text-secondary)" }}>
             No projects available to allocate.
           </p>

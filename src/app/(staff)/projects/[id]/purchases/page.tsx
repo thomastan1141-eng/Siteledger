@@ -10,7 +10,10 @@ import { PurchasesPanel } from "@/components/progress/purchases-panel";
 import { SiteSpinner } from "@/components/progress/primitives";
 import { useAuth } from "@/lib/auth-context";
 import { usePageWidth } from "@/lib/page-width";
-import { fetchProjectResolve } from "@/lib/services/projects";
+import {
+  cachedProjectResolve,
+  peekCachedProjectResolve,
+} from "@/lib/cache/cached-data";
 import type { ColleaguePermissions, Project } from "@/lib/types";
 
 export default function ProjectPurchasesPage() {
@@ -27,9 +30,17 @@ export default function ProjectPurchasesPage() {
 
   useEffect(() => {
     if (!profile?.uid) return;
-    // Server-resolved: creator OR ACTIVE membership, using the Project's
-    // actual workspaceId — never the current USER's defaultWorkspaceId.
-    fetchProjectResolve(id)
+    const cached = peekCachedProjectResolve(profile.uid, id);
+    if (cached?.project) {
+      setProject(cached.project);
+      setAccess({
+        isOwner: cached.isOwner,
+        memberType: cached.memberType ?? null,
+        effectivePermissions: cached.effectivePermissions,
+      });
+      setLoading(false);
+    }
+    void cachedProjectResolve(profile.uid, id)
       .then((resolved) => {
         setProject(resolved?.project ?? null);
         setAccess(
@@ -45,7 +56,7 @@ export default function ProjectPurchasesPage() {
       .finally(() => setLoading(false));
   }, [id, profile?.uid]);
 
-  if (loading) return <SiteSpinner />;
+  if (loading && !project) return <SiteSpinner />;
   if (!project) {
     return (
       <p style={{ color: "var(--site-text-secondary)" }}>Project not found.</p>

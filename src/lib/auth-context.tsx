@@ -38,6 +38,7 @@ import {
   completeOnboardingClient,
   getUserProfile,
 } from "./services/users";
+import { clearAllUserCaches } from "./cache/invalidation";
 import { invalidateMediaDayPageCacheForUser } from "./services/media-pagination";
 import type { AppUser, UserRole } from "./types";
 
@@ -319,7 +320,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return;
         }
         const uid = user?.uid || profile?.uid;
-        if (uid) invalidateMediaDayPageCacheForUser(uid);
+        if (uid) {
+          invalidateMediaDayPageCacheForUser(uid);
+          clearAllUserCaches(uid);
+        }
         clearSessionMarkers();
         broadcastAuthEvent("logout");
         await signOut(getFirebaseAuth());

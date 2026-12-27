@@ -11,16 +11,28 @@ import {
   Accordion,
   AccordionItem,
   Button,
+  ConfirmDialog,
+  IconButton,
   Modal,
   PageHeader,
   Select,
 } from "@/components/ui";
+import { Eye, EyeOff } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { fetchMyProjects, type MyProject } from "@/lib/services/projects";
 import {
-  listWorkspaceInvitations,
+  cachedWorkspaceInvitations,
+  invalidateAccessCache,
+  peekCachedWorkspaceInvitations,
+} from "@/lib/cache/cached-data";
+import {
+  getAccessUiSession,
+  setAccessUiSession,
+} from "@/lib/cache/access-ui-session";
+import {
   revokeInvitation,
   revokeMemberAccess,
+  removeAccessMember,
   shareProjectAccess,
   type PendingInvitationSummary,
   type WorkspaceMemberSummary,
@@ -40,6 +52,9 @@ const SHARE_PRESETS: ColleaguePreset[] = [
   "EDITOR",
 ];
 
+/** Default temp password for new client accounts (create flow only). */
+const DEFAULT_CLIENT_TEMPORARY_PASSWORD = "A12345678";
+
 type FormState = {
   inviteType: InviteType;
   inviteeDisplayName: string;
@@ -58,7 +73,7 @@ function emptyForm(projectId = ""): FormState {
     projectId,
     colleaguePreset: "VIEW_ONLY",
     permissions: permissionsForPreset("VIEW_ONLY"),
-    temporaryPassword: "",
+    temporaryPassword: DEFAULT_CLIENT_TEMPORARY_PASSWORD,
   };
 }
 
@@ -140,11 +155,20 @@ export default function ProjectAccessPage() {
   const [assignUser, setAssignUser] = useState<GroupedAccessUser | null>(null);
   const [assignProjectId, setAssignProjectId] = useState("");
   const [assignPreset, setAssignPreset] = useState<ColleaguePreset>("VIEW_ONLY");
-  const [clientsSectionOpen, setClientsSectionOpen] = useState(false);
-  const [colleaguesSectionOpen, setColleaguesSectionOpen] = useState(false);
+  const accessUiInit = profile?.uid ? getAccessUiSession(profile.uid) : undefined;
+  const [clientsSectionOpen, setClientsSectionOpen] = useState(
+    accessUiInit?.clientsSectionOpen ?? false,
+  );
+  const [colleaguesSectionOpen, setColleaguesSectionOpen] = useState(
+    accessUiInit?.colleaguesSectionOpen ?? false,
+  );
   const [expandedUserKeys, setExpandedUserKeys] = useState<
     Record<string, boolean>
-  >({});
+  >(accessUiInit?.expandedUserKeys ?? {});
+  const [showClientTempPassword, setShowClientTempPassword] = useState(false);
+  const [removeMemberUser, setRemoveMemberUser] =
+    useState<GroupedAccessUser | null>(null);
+  const [removeMemberBusy, setRemoveMemberBusy] = useState(false);
 
   const initialProjectId = searchParams.get("projectId") || "";
   const [form, setForm] = useState<FormState>(() =>
@@ -171,10 +195,12 @@ export default function ProjectAccessPage() {
     [members],
   );
 
-  async function reload() {
+  async function reload(options?: { force?: boolean }) {
+    if (!profile?.uid) return;
+    if (options?.force) invalidateAccessCache(profile.uid);
     const [projectList, invites] = await Promise.all([
       fetchMyProjects(),
-      listWorkspaceInvitations(),
+      cachedWorkspaceInvitations(profile.uid),
     ]);
     setProjects(projectList.filter((p) => p.isOwner));
     setMembers(invites.members);
@@ -183,10 +209,33 @@ export default function ProjectAccessPage() {
 
   useEffect(() => {
     if (!profile?.uid) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- async access reload
-    setLoading(true);
+    const cached = peekCachedWorkspaceInvitations(profile.uid);
+    if (cached?.data) {
+      setMembers(cached.data.members);
+      setPendingInvitations(cached.data.pendingInvitations);
+      setLoading(false);
+    } else {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- async access reload
+      setLoading(true);
+    }
     void reload().finally(() => setLoading(false));
   }, [profile?.uid]);
+
+  useEffect(() => {
+    if (!profile?.uid) return;
+    return () => {
+      setAccessUiSession(profile.uid, {
+        clientsSectionOpen,
+        colleaguesSectionOpen,
+        expandedUserKeys,
+      });
+    };
+  }, [
+    profile?.uid,
+    clientsSectionOpen,
+    colleaguesSectionOpen,
+    expandedUserKeys,
+  ]);
 
   useEffect(() => {
     const fromQuery = searchParams.get("projectId") || "";
@@ -196,7 +245,9 @@ export default function ProjectAccessPage() {
     );
   }, [searchParams]);
 
-  if (loading) return <SiteSpinner />;
+  if (loading && !members.length && !pendingInvitations.length) {
+    return <SiteSpinner />;
+  }
 
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -212,6 +263,7 @@ export default function ProjectAccessPage() {
 
   function resetForm(keepProjectId = true) {
     setForm(emptyForm(keepProjectId ? form.projectId : ""));
+    setShowClientTempPassword(false);
     setFormInstance((n) => n + 1);
   }
 
@@ -297,7 +349,7 @@ export default function ProjectAccessPage() {
             : `Shared ${projectTitle} with ${result.email}. Access is active immediately.`,
       );
       resetForm(true);
-      await reload();
+      await reload({ force: true });
     } catch (err) {
       setError(
         err instanceof Error
@@ -340,7 +392,7 @@ export default function ProjectAccessPage() {
           : `Assigned ${projectTitle} to ${assignUser.displayName || assignUser.email}.`,
       );
       closeAssignModal();
-      await reload();
+      await reload({ force: true });
     } catch (err) {
       setError(
         err instanceof Error
@@ -363,13 +415,33 @@ export default function ProjectAccessPage() {
         projectId: invite.projectId,
         invitationId: invite.id,
       });
-      await reload();
+      await reload({ force: true });
     } catch (err) {
       alert(
         err instanceof Error ? err.message : "We could not revoke this invitation.",
       );
     } finally {
       setRowBusyId(null);
+    }
+  }
+
+  async function onConfirmRemoveMember() {
+    if (!removeMemberUser || removeMemberBusy) return;
+    setRemoveMemberBusy(true);
+    setError("");
+    try {
+      await removeAccessMember(removeMemberUser.uid);
+      setRemoveMemberUser(null);
+      setSuccess("Member removed successfully.");
+      await reload({ force: true });
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "We could not remove this member. Please try again.",
+      );
+    } finally {
+      setRemoveMemberBusy(false);
     }
   }
 
@@ -385,7 +457,7 @@ export default function ProjectAccessPage() {
         projectId: member.projectId,
         uid: member.uid,
       });
-      await reload();
+      await reload({ force: true });
     } catch (err) {
       alert(err instanceof Error ? err.message : "We could not revoke this access.");
     } finally {
@@ -462,6 +534,13 @@ export default function ProjectAccessPage() {
             onUserToggle={toggleUserExpanded}
             onAssign={(user) => openAssignModal(user)}
             onRevoke={onRevokeMember}
+            onRemoveMember={(user) => {
+              setError("");
+              setRemoveMemberUser(user);
+            }}
+            removeMemberBusyId={
+              removeMemberBusy && removeMemberUser ? removeMemberUser.uid : null
+            }
           />
           <AccessUserSection
             sectionKey="colleagues"
@@ -474,6 +553,13 @@ export default function ProjectAccessPage() {
             onUserToggle={toggleUserExpanded}
             onAssign={(user) => openAssignModal(user)}
             onRevoke={onRevokeMember}
+            onRemoveMember={(user) => {
+              setError("");
+              setRemoveMemberUser(user);
+            }}
+            removeMemberBusyId={
+              removeMemberBusy && removeMemberUser ? removeMemberUser.uid : null
+            }
           />
         </div>
       )}
@@ -562,7 +648,16 @@ export default function ProjectAccessPage() {
               type="button"
               className="site-choice"
               data-active={form.inviteType === "CLIENT"}
-              onClick={() => set("inviteType", "CLIENT")}
+              onClick={() =>
+                setForm((prev) => ({
+                  ...prev,
+                  inviteType: "CLIENT",
+                  temporaryPassword:
+                    prev.inviteType === "COLLEAGUE"
+                      ? DEFAULT_CLIENT_TEMPORARY_PASSWORD
+                      : prev.temporaryPassword,
+                }))
+              }
               style={{ flex: 1 }}
             >
               <div>
@@ -609,18 +704,36 @@ export default function ProjectAccessPage() {
 
           {form.inviteType === "CLIENT" ? (
             <SiteField label="Temporary password">
-              <div style={{ display: "flex", gap: 8 }}>
-                <SiteInput
-                  type="text"
-                  name="temporaryPassword"
-                  autoComplete="new-password"
-                  value={form.temporaryPassword}
-                  onChange={(e) => set("temporaryPassword", e.target.value)}
-                  required
-                  minLength={6}
-                  style={{ flex: 1 }}
-                  placeholder="At least 6 characters"
-                />
+              <div className="sl-input-password-row">
+                <div className="sl-input-password-wrap">
+                  <SiteInput
+                    type={showClientTempPassword ? "text" : "password"}
+                    name="temporaryPassword"
+                    autoComplete="new-password"
+                    value={form.temporaryPassword}
+                    onChange={(e) => set("temporaryPassword", e.target.value)}
+                    required
+                    minLength={6}
+                  />
+                  <IconButton
+                    type="button"
+                    className="sl-input-password-toggle"
+                    title={
+                      showClientTempPassword ? "Hide password" : "Show password"
+                    }
+                    aria-label={
+                      showClientTempPassword ? "Hide password" : "Show password"
+                    }
+                    aria-pressed={showClientTempPassword}
+                    onClick={() => setShowClientTempPassword((v) => !v)}
+                  >
+                    {showClientTempPassword ? (
+                      <EyeOff size={18} />
+                    ) : (
+                      <Eye size={18} />
+                    )}
+                  </IconButton>
+                </div>
                 <Button
                   type="button"
                   variant="ghost"
@@ -794,6 +907,48 @@ export default function ProjectAccessPage() {
           </form>
         ) : null}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(removeMemberUser)}
+        title="Remove member?"
+        danger
+        busy={removeMemberBusy}
+        cancelLabel="Cancel"
+        confirmLabel={
+          removeMemberBusy ? "Removing…" : "Remove member"
+        }
+        description={
+          removeMemberUser ? (
+            <>
+              Are you sure you want to permanently remove this member?
+              <br />
+              <br />
+              <strong>Name:</strong>{" "}
+              {removeMemberUser.displayName || removeMemberUser.email}
+              <br />
+              <strong>Email:</strong> {removeMemberUser.email}
+              <br />
+              <strong>Assigned projects:</strong>{" "}
+              {removeMemberUser.memberships.length}
+              <br />
+              <br />
+              This will permanently delete the login account and remove access
+              to all assigned projects.
+              <br />
+              <br />
+              All project data and historical records will be preserved.
+              <br />
+              <br />
+              This action cannot be undone.
+            </>
+          ) : null
+        }
+        onCancel={() => {
+          if (removeMemberBusy) return;
+          setRemoveMemberUser(null);
+        }}
+        onConfirm={() => void onConfirmRemoveMember()}
+      />
     </div>
   );
 }
@@ -810,6 +965,8 @@ function AccessUserSection({
   onUserToggle,
   onAssign,
   onRevoke,
+  onRemoveMember,
+  removeMemberBusyId,
 }: {
   sectionKey: string;
   label: string;
@@ -822,6 +979,8 @@ function AccessUserSection({
   onUserToggle: (sectionKey: string, uid: string) => void;
   onAssign: (user: GroupedAccessUser) => void;
   onRevoke: (member: WorkspaceMemberSummary) => Promise<void>;
+  onRemoveMember: (user: GroupedAccessUser) => void;
+  removeMemberBusyId: string | null;
 }) {
   return (
     <Accordion className="sl-access-section">
@@ -897,13 +1056,27 @@ function AccessUserSection({
                       <Button
                         type="button"
                         variant="soft"
-                        style={{ padding: "4px 10px", fontSize: 12 }}
+                        className="sl-access-meta-btn"
                         onClick={(e) => {
                           e.stopPropagation();
                           onAssign(user);
                         }}
                       >
                         + Add Project
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        className="sl-access-meta-btn sl-access-remove-member-btn"
+                        disabled={removeMemberBusyId === user.uid}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRemoveMember(user);
+                        }}
+                      >
+                        {removeMemberBusyId === user.uid
+                          ? "Removing…"
+                          : "Remove member"}
                       </Button>
                     </span>
                   }

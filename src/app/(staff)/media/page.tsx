@@ -12,7 +12,12 @@ import { MediaDateList } from "@/components/media/media-date-list";
 import { MediaLibraryUploadDialog } from "@/components/media/media-library-upload-dialog";
 import { useAuth } from "@/lib/auth-context";
 import { invalidateMediaLibraryCaches } from "@/lib/services/media-pagination";
-import { fetchMyProjects, type MyProject } from "@/lib/services/projects";
+import {
+  fetchProjectDirectoryFull,
+  peekProjectDirectoryFull,
+} from "@/lib/services/project-directory";
+import type { MyProject } from "@/lib/services/projects";
+import { usePortalClient } from "@/lib/use-portal-client";
 import type { MediaType, MediaVisibility } from "@/lib/types";
 import { getProjectDisplayName } from "@/lib/utils";
 
@@ -26,6 +31,7 @@ function resolveFilter(searchParams: URLSearchParams) {
 
 export default function MediaLibraryPage() {
   const { profile, user } = useAuth();
+  const { portalClient } = usePortalClient(profile);
   const router = useRouter();
   const searchParams = useSearchParams();
   const [projects, setProjects] = useState<MyProject[]>([]);
@@ -105,10 +111,16 @@ export default function MediaLibraryPage() {
       setLoading(false);
       return;
     }
+    const aud = portalClient ? "client" : "staff";
+    const cached = peekProjectDirectoryFull(profile.uid, aud);
+    if (cached?.length) {
+      setProjects(cached);
+      setLoading(false);
+    }
     let cancelled = false;
     (async () => {
       try {
-        const data = await fetchMyProjects();
+        const data = await fetchProjectDirectoryFull(profile.uid, aud);
         if (cancelled) return;
         setProjects(data);
         if (!projectId && data[0]) {
@@ -124,9 +136,9 @@ export default function MediaLibraryPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile?.uid]);
+  }, [profile?.uid, portalClient]);
 
-  if (loading) return <SiteSpinner />;
+  if (loading && !projects.length) return <SiteSpinner />;
 
   return (
     <div>

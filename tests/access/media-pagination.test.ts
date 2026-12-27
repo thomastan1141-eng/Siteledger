@@ -81,26 +81,27 @@ describe("makeMediaPageCacheKey", () => {
   });
 });
 
-describe("3-page LRU cache", () => {
-  it("keeps only the latest 3 visited pages", () => {
+describe("20-page LRU cache", () => {
+  it("evicts oldest pages when more than 20 are cached", () => {
     const filters = { projectId: "A", workspaceId: "ws" };
-    for (let p = 1; p <= 4; p += 1) {
+    for (let p = 1; p <= 22; p += 1) {
       __seedMediaPageCacheForTests(
         makeMediaPageCacheKey("Media", filters, p),
         [media({ id: `m${p}`, date: "2026-08-01", createdAt: `2026-08-0${p}T00:00:00.000Z` })],
       );
     }
     const stats = __mediaPageCacheStatsForTests();
-    expect(stats.max).toBe(3);
-    expect(stats.size).toBe(3);
+    expect(stats.max).toBe(20);
+    expect(stats.size).toBe(20);
     expect(stats.keys).not.toContain(
       makeMediaPageCacheKey("Media", filters, 1),
     );
-    expect(stats.keys).toEqual([
+    expect(stats.keys).not.toContain(
       makeMediaPageCacheKey("Media", filters, 2),
-      makeMediaPageCacheKey("Media", filters, 3),
-      makeMediaPageCacheKey("Media", filters, 4),
-    ]);
+    );
+    expect(stats.keys).toContain(
+      makeMediaPageCacheKey("Media", filters, 22),
+    );
   });
 
   it("invalidateMediaPageCache does not clear another project", () => {

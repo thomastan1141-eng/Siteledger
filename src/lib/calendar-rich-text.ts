@@ -40,6 +40,14 @@ export function planContentHtml(plan: DailyPlan | null | undefined): string {
   return "";
 }
 
+/** Excel-style month calendar cells — never resurrect legacy note-only rows. */
+export function calendarCellContentHtml(plan: DailyPlan | null | undefined): string {
+  if (!plan) return "";
+  if (plan.contentHtml?.trim()) return plan.contentHtml;
+  if (plan.items?.length) return itemsToContentHtml(plan.items);
+  return "";
+}
+
 export function htmlToPlainText(html: string) {
   if (!html) return "";
   if (typeof document === "undefined") {
@@ -155,6 +163,63 @@ export function sanitizeCalendarHtml(dirty: string): string {
 
   walk(template.content);
   return template.innerHTML;
+}
+
+/**
+ * Normalize pasted / merged HTML so content sits flush under the date number —
+ * no leading/trailing blank lines or block-element vertical gaps.
+ */
+export function compactCalendarHtml(dirty: string): string {
+  const sanitized = sanitizeCalendarHtml(dirty);
+  if (!sanitized) return "";
+  if (typeof document === "undefined") {
+    return sanitized
+      .replace(/^(<br\s*\/?>)+/gi, "")
+      .replace(/(<br\s*\/?>)+$/gi, "");
+  }
+
+  const host = document.createElement("div");
+  host.innerHTML = sanitized;
+
+  function inlineNode(node: Node, out: string[]): void {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const t = node.textContent || "";
+      if (t) out.push(escapeText(t));
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as HTMLElement;
+    const tag = el.tagName;
+    if (tag === "BR") {
+      out.push("<br/>");
+      return;
+    }
+    if (tag === "DIV" || tag === "P") {
+      const inner: string[] = [];
+      for (const child of [...el.childNodes]) inlineNode(child, inner);
+      const chunk = inner.join("");
+      if (chunk) out.push(chunk);
+      if (el.nextSibling) out.push("<br/>");
+      return;
+    }
+    if (tag === "SPAN" || tag === "B" || tag === "STRONG" || tag === "I" || tag === "EM") {
+      const style = cleanStyle(el.getAttribute("style") || "");
+      const inner: string[] = [];
+      for (const child of [...el.childNodes]) inlineNode(child, inner);
+      const body = inner.join("");
+      if (!body) return;
+      if (style) out.push(`<span style="${style}">${body}</span>`);
+      else out.push(body);
+      return;
+    }
+    for (const child of [...el.childNodes]) inlineNode(child, out);
+  }
+
+  const parts: string[] = [];
+  for (const child of [...host.childNodes]) inlineNode(child, parts);
+  let html = parts.join("");
+  html = html.replace(/^(<br\s*\/?>)+/gi, "").replace(/(<br\s*\/?>)+$/gi, "");
+  return sanitizeCalendarHtml(html);
 }
 
 export function normalizeCellFormat(

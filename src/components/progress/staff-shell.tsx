@@ -15,6 +15,7 @@ import {
 import { AppShell, type NavItem } from "@/components/ui";
 import { PLATFORM_KICKER, PLATFORM_NAME } from "@/lib/constants";
 import { useAuth } from "@/lib/auth-context";
+import { usePortalClient } from "@/lib/use-portal-client";
 import { canAccessAccountManagement } from "@/lib/account-management";
 import { AUTH_BYPASS } from "@/lib/demo";
 import { PageWidthProvider, usePageWidthMode } from "@/lib/page-width";
@@ -29,8 +30,6 @@ const NAV: NavItem[] = [
   { href: "/account", label: "Account", icon: UserRound },
 ];
 
-const DOCK = NAV.slice(0, 4);
-
 export function ProgressStaffShell({ children }: { children: React.ReactNode }) {
   return (
     <PageWidthProvider>
@@ -41,15 +40,22 @@ export function ProgressStaffShell({ children }: { children: React.ReactNode }) 
 
 function StaffShellChrome({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { profile, logout, user, emailVerified } = useAuth();
+  const { profile, logout, user, emailVerified, isStaffSide } = useAuth();
   const widthMode = usePageWidthMode();
-  const showManagement = canAccessAccountManagement(
-    user?.email ?? null,
-    emailVerified,
+  const { portalClient, resolving } = usePortalClient(profile);
+  const showManagement =
+    !portalClient &&
+    canAccessAccountManagement(user?.email ?? null, emailVerified);
+  const clientNav = NAV.filter(
+    (item) => item.href === "/projects" || item.href === "/media",
   );
-  const nav = showManagement
+  const staffNav = showManagement
     ? [...NAV, { href: "/management", label: "Management", icon: UserCog }]
     : NAV;
+  const clientNavMode =
+    portalClient || (resolving && !isStaffSide);
+  const nav = clientNavMode ? clientNav : staffNav;
+  const dock = clientNavMode ? clientNav : staffNav.slice(0, 4);
 
   const isActive = (href: string) =>
     pathname === href || pathname.startsWith(`${href}/`);
@@ -59,10 +65,11 @@ function StaffShellChrome({ children }: { children: React.ReactNode }) {
       brandKicker={PLATFORM_KICKER}
       brandName={PLATFORM_NAME}
       navItems={nav}
-      dockItems={DOCK}
+      dockItems={dock}
       activeHref={isActive}
       userLabel={profile?.displayName}
       onLogout={() => logout()}
+      brandHref={clientNavMode ? "/projects" : "/dashboard"}
       mainWidth={widthMode}
       demoBanner={
         AUTH_BYPASS ? (

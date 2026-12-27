@@ -36,15 +36,19 @@ export async function GET(request: Request) {
       );
     }
 
-    const [membersByProject, invitationsByProject] = await Promise.all([
-      Promise.all(ownedRefs.map((doc) => doc.ref.collection("members").get())),
-      Promise.all(
-        ownedRefs.map((doc) => doc.ref.collection("invitations").get()),
-      ),
+    const ownedIds = new Set(ownedRefs.map((doc) => doc.id));
+
+    const [memberGroupSnap, inviteGroupSnap] = await Promise.all([
+      db.collectionGroup("members").where("status", "==", "ACTIVE").get(),
+      db.collectionGroup("invitations").get(),
     ]);
 
-    const members = membersByProject
-      .flatMap((snap) => snap.docs)
+    const members = memberGroupSnap.docs
+      .filter((doc) => {
+        const data = doc.data() || {};
+        const projectId = String(data.projectId || "");
+        return ownedIds.has(projectId);
+      })
       .map((doc) => {
         const data = doc.data() || {};
         const projectId = String(data.projectId || "");
@@ -72,8 +76,11 @@ export async function GET(request: Request) {
         ),
       );
 
-    const pendingInvitations = invitationsByProject
-      .flatMap((snap) => snap.docs)
+    const pendingInvitations = inviteGroupSnap.docs
+      .filter((doc) => {
+        const data = doc.data() || {};
+        return ownedIds.has(String(data.projectId || ""));
+      })
       .map((doc) => {
         const data = doc.data() || {};
         const projectId = String(data.projectId || "");

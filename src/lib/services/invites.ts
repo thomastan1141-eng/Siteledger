@@ -200,6 +200,16 @@ export async function revokeMemberAccess(input: {
   }
 }
 
+/** Remove member from all shared projects the current user owns and delete Auth. */
+export async function removeAccessMember(uid: string) {
+  if (AUTH_BYPASS) return;
+  const res = await authedFetch("/api/access/remove-member", { uid });
+  const data = (await res.json()) as { error?: string; code?: string };
+  if (!res.ok) {
+    throw new Error(data.error || "We could not remove this member.");
+  }
+}
+
 export async function clearMustChangePasswordFlag(workspaceId?: string) {
   if (AUTH_BYPASS) return;
   const current = getFirebaseAuth().currentUser;

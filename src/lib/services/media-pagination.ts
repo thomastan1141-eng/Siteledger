@@ -67,7 +67,7 @@ type CacheEntry = {
 /** LRU of the latest 3 visited pages; keys include projectId + surface + page. */
 const pageCache = new Map<string, CacheEntry>();
 const pageCacheOrder: string[] = [];
-const MAX_CACHED_PAGES = 3;
+const MAX_CACHED_PAGES = 20;
 
 /** Public cache key builder — also used by unit tests for A/B isolation. */
 export function makeMediaPageCacheKey(
@@ -206,7 +206,7 @@ type DateListPageCacheEntry = {
 
 const dateListPageCache = new Map<string, DateListPageCacheEntry>();
 const dateListPageCacheOrder: string[] = [];
-const MAX_CACHED_DATE_LIST_PAGES = 6;
+const MAX_CACHED_DATE_LIST_PAGES = 10;
 
 export function makeMediaDatesPageCacheKey(
   userId: string,

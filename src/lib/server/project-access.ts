@@ -1,6 +1,13 @@
 import "server-only";
 
-import { FieldValue } from "firebase-admin/firestore";
+import {
+  FieldValue,
+  type QueryDocumentSnapshot,
+} from "firebase-admin/firestore";
+import {
+  ACCOUNT_CREATOR_EMAIL,
+  normalizeAccountEmail,
+} from "@/lib/account-creator";
 import { getAdminAuth, getAdminDb } from "@/lib/firebase-admin";
 import {
   assertCanManageProjectAccess,
@@ -670,4 +677,252 @@ export async function revokeProjectAccess(input: {
     ok: true as const,
     accessProvisionedPurged: purgeAccessProvisioned,
   };
+}
+
+type ProjectMembershipRef = {
+  workspaceId: string;
+  projectId: string;
+  memberPath: string;
+};
+
+function parseProjectMemberDoc(
+  doc: QueryDocumentSnapshot,
+): ProjectMembershipRef | null {
+  const parts = doc.ref.path.split("/");
+  if (parts.length < 6 || parts[0] !== "companies" || parts[2] !== "projects") {
+    return null;
+  }
+  const data = doc.data() || {};
+  const status = String(data.status || "ACTIVE");
+  if (status === "REMOVED") return null;
+  if (data.memberType === "OWNER" || data.permissionPreset === "OWNER") {
+    return null;
+  }
+  return {
+    workspaceId: parts[1]!,
+    projectId: parts[3]!,
+    memberPath: doc.ref.path,
+  };
+}
+
+async function listActiveProjectMemberships(
+  uid: string,
+): Promise<ProjectMembershipRef[]> {
+  const db = getAdminDb();
+  const snap = await db
+    .collectionGroup("members")
+    .where("uid", "==", uid)
+    .get();
+  const refs: ProjectMembershipRef[] = [];
+  for (const doc of snap.docs) {
+    const parsed = parseProjectMemberDoc(doc);
+    if (parsed) refs.push(parsed);
+  }
+  return refs;
+}
+
+async function assertTargetNotProtectedForRemoval(
+  actorUid: string,
+  targetUid: string,
+  targetEmail: string | null | undefined,
+) {
+  if (actorUid === targetUid) {
+    throw new ProjectAccessError(
+      "You cannot remove your own account from here.",
+      403,
+      "self_remove_forbidden",
+    );
+  }
+  const normalized = normalizeAccountEmail(targetEmail);
+  if (normalized === ACCOUNT_CREATOR_EMAIL) {
+    throw new ProjectAccessError(
+      "The account manager cannot be removed.",
+      403,
+      "creator_protected",
+    );
+  }
+}
+
+async function assertTargetHasNoProjectOrWorkspaceOwnership(uid: string) {
+  const db = getAdminDb();
+  const [ownedProjects, ownedWorkspaces] = await Promise.all([
+    db.collectionGroup("projects").where("createdBy", "==", uid).limit(1).get(),
+    db.collection("workspaces").where("ownerUid", "==", uid).limit(1).get(),
+  ]);
+  if (!ownedProjects.empty) {
+    throw new ProjectAccessError(
+      "This account owns one or more projects and cannot be removed.",
+      409,
+      "owns_projects",
+    );
+  }
+  if (!ownedWorkspaces.empty) {
+    throw new ProjectAccessError(
+      "This account owns a workspace and cannot be removed.",
+      409,
+      "owns_workspaces",
+    );
+  }
+}
+
+async function assertActorOwnsAllActiveMemberships(
+  actorUid: string,
+  memberships: ProjectMembershipRef[],
+) {
+  const db = getAdminDb();
+  for (const m of memberships) {
+    const projectSnap = await db
+      .doc(`companies/${m.workspaceId}/projects/${m.projectId}`)
+      .get();
+    if (!projectSnap.exists) continue;
+    const data = projectSnap.data() || {};
+    if (data.status === "trashed" || data.status === "purging") continue;
+    if (String(data.createdBy || "") !== actorUid) {
+      throw new ProjectAccessError(
+        "This member has project access outside the projects you created. Remove those assignments before deleting the account.",
+        403,
+        "foreign_membership",
+      );
+    }
+  }
+}
+
+/**
+ * Remove a client or colleague from all projects the actor created, then delete
+ * the Firebase Auth user when no other active project memberships remain.
+ */
+export async function removeAccessMember(input: {
+  actorUid: string;
+  targetUid: string;
+}) {
+  const actorUid = input.actorUid.trim();
+  const targetUid = input.targetUid.trim();
+  if (!actorUid || !targetUid) {
+    throw new ProjectAccessError(
+      "Actor and target user are required.",
+      400,
+      "missing_fields",
+    );
+  }
+
+  const db = getAdminDb();
+  const accountRef = db.doc(`users/${targetUid}`);
+  const accountSnap = await accountRef.get();
+  const accountData = accountSnap.exists
+    ? (accountSnap.data() as Record<string, unknown>)
+    : undefined;
+  const targetEmail = String(
+    accountData?.email || "",
+  ).trim();
+
+  await assertTargetNotProtectedForRemoval(
+    actorUid,
+    targetUid,
+    targetEmail || null,
+  );
+  await assertTargetHasNoProjectOrWorkspaceOwnership(targetUid);
+
+  const activeMemberships = await listActiveProjectMemberships(targetUid);
+  await assertActorOwnsAllActiveMemberships(actorUid, activeMemberships);
+
+  if (!activeMemberships.length) {
+    let authExists = false;
+    try {
+      await getAdminAuth().getUser(targetUid);
+      authExists = true;
+    } catch {
+      authExists = false;
+    }
+    if (!authExists) {
+      return { ok: true as const, alreadyRemoved: true };
+    }
+    await deleteAuthUserBestEffort(targetUid);
+    return { ok: true as const, alreadyRemoved: true };
+  }
+
+  const seenProjects = new Set<string>();
+  const uniqueProjects = activeMemberships
+    .filter((m) => {
+      const key = `${m.workspaceId}/${m.projectId}`;
+      if (seenProjects.has(key)) return false;
+      seenProjects.add(key);
+      return true;
+    })
+    .sort((a, b) =>
+      `${a.workspaceId}/${a.projectId}`.localeCompare(
+        `${b.workspaceId}/${b.projectId}`,
+      ),
+    );
+
+  for (const m of uniqueProjects) {
+    await assertCanManageProjectAccess(
+      actorUid,
+      m.workspaceId,
+      m.projectId,
+    );
+    await revokeProjectAccess({
+      actorUid,
+      workspaceId: m.workspaceId,
+      projectId: m.projectId,
+      uid: targetUid,
+    });
+  }
+
+  const remaining = await listActiveProjectMemberships(targetUid);
+  if (remaining.length > 0) {
+    throw new ProjectAccessError(
+      "Some project access could not be removed. Retry removal.",
+      500,
+      "membership_leftover",
+    );
+  }
+
+  const accountSnapAfter = await accountRef.get();
+  if (accountSnapAfter.exists) {
+    const now = new Date().toISOString();
+    const source = String(accountSnapAfter.data()?.accountSource || "");
+    if (source === "access_provisioned") {
+      await accountRef.delete();
+    } else {
+      await accountRef.set(
+        sanitizeForFirestore({
+          active: false,
+          deleted: true,
+          authDeleted: true,
+          projectIds: [],
+          sharedWorkspaceIds: [],
+          updatedAt: now,
+          removedFromAccessAt: now,
+          removedFromAccessBy: actorUid,
+        }),
+        { merge: true },
+      );
+    }
+  }
+
+  await deleteAuthUserBestEffort(targetUid);
+
+  const actorSnap = await db.doc(`users/${actorUid}`).get();
+  const actorData = actorSnap.data() || {};
+  const workspaceId = String(
+    actorData.defaultWorkspaceId || actorData.companyId ||
+      uniqueProjects[0]?.workspaceId ||
+      "",
+  ).trim();
+
+  if (workspaceId) {
+    await writeAuditEvent({
+      workspaceId,
+      action: "PROJECT_MEMBER_REMOVED",
+      performedBy: actorUid,
+      affectedUserId: targetUid,
+      newValue: {
+        email: targetEmail || null,
+        projectCount: uniqueProjects.length,
+        source: "access_remove_member",
+      },
+    });
+  }
+
+  return { ok: true as const, uid: targetUid };
 }

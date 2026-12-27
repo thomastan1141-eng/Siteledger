@@ -64,7 +64,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     needsOnboarding ||
     !profile
   ) {
-    return <SiteSpinner />;
+    return <SiteSpinner label="Checking your account…" />;
   }
 
   return <>{children}</>;
