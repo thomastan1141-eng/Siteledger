@@ -293,12 +293,14 @@ service firebase.storage {
       allow create, update: if (
           isProjectCreator(companyId, projectId)
           || canColleagueEditPurchases(companyId, projectId)
+          || isClientOnProject(companyId, projectId)
         )
         && request.resource.metadata.get('uploadedBy', '') == request.auth.uid
         && request.resource.size < 20 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
       allow delete: if isProjectCreator(companyId, projectId)
-        || canColleagueEditPurchases(companyId, projectId);
+        || canColleagueEditPurchases(companyId, projectId)
+        || isClientOnProject(companyId, projectId);
     }
 
     // companies/{companyId}/projects/{projectId}/3d/{fileName}

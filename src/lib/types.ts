@@ -542,7 +542,18 @@ export type PurchaseCurrency = "RMB" | "SGD";
 export type PurchaseCategory =
   | "LIGHTING"
   | "KITCHEN_APPLIANCES"
-  | "BATHROOM_SANITARY";
+  | "BATHROOM_SANITARY"
+  | "FURNITURE";
+
+/** Purchases navigation including non-catalog Expense Summary tab. */
+export type PurchasesNavKey = PurchaseCategory | "EXPENSE_SUMMARY";
+
+export const PURCHASE_PRODUCT_CATEGORIES: PurchaseCategory[] = [
+  "LIGHTING",
+  "KITCHEN_APPLIANCES",
+  "BATHROOM_SANITARY",
+  "FURNITURE",
+];
 
 export type PurchaseStatus =
   | "TO_CONFIRM"
@@ -597,8 +608,12 @@ export interface PurchaseItem {
   purchaseStatus: PurchaseStatus;
   action?: string;
   createdBy: string;
+  createdByName?: string;
+  /** Empty when the item has never been updated after create. */
   updatedBy: string;
+  updatedByName?: string;
   createdAt: string;
+  /** Empty when the item has never been updated after create. */
   updatedAt: string;
   /**
    * Private unit cost in RMB — loaded only for Project creator / EDITOR.
@@ -614,7 +629,19 @@ export const PURCHASE_CATEGORY_LABELS: Record<PurchaseCategory, string> = {
   LIGHTING: "Lighting",
   KITCHEN_APPLIANCES: "Kitchen Appliances",
   BATHROOM_SANITARY: "Bathroom Sanitary",
+  FURNITURE: "Furniture",
 };
+
+export const PURCHASES_NAV_LABELS: Record<PurchasesNavKey, string> = {
+  ...PURCHASE_CATEGORY_LABELS,
+  EXPENSE_SUMMARY: "Expense Summary",
+};
+
+export function isPurchaseProductCategory(
+  key: PurchasesNavKey,
+): key is PurchaseCategory {
+  return key !== "EXPENSE_SUMMARY";
+}
 
 export const PURCHASE_STATUS_LABELS: Record<PurchaseStatus, string> = {
   TO_CONFIRM: "To Confirm",

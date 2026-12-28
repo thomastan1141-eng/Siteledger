@@ -102,6 +102,12 @@ export const mediaPath = (projectId: string, companyId: string) =>
 export const purchasesPath = (projectId: string, companyId: string) =>
   `${projectPath(projectId, companyId)}/purchases`;
 
+/** Per-project manual expense summary (quotation/VO + custom lines). */
+export const purchaseExpenseSummaryPath = (
+  projectId: string,
+  companyId: string,
+) => `${projectPath(projectId, companyId)}/summary`;
+
 /** Private cost doc — never stored on the public purchase document. */
 export const purchasePrivateCostPath = (
   projectId: string,

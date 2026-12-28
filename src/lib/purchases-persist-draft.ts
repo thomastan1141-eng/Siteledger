@@ -15,6 +15,7 @@ export const PURCHASE_CATEGORIES_SAVE: PurchaseCategory[] = [
   "LIGHTING",
   "KITCHEN_APPLIANCES",
   "BATHROOM_SANITARY",
+  "FURNITURE",
 ];
 
 export type PurchasesDraftState = {
@@ -44,6 +45,7 @@ export function emptyPurchasesDraft(
       LIGHTING: {},
       KITCHEN_APPLIANCES: {},
       BATHROOM_SANITARY: {},
+      FURNITURE: {},
     },
   };
 }

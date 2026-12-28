@@ -59,6 +59,7 @@ import {
   type PurchaseInput,
 } from "@/lib/services/purchases";
 import {
+  cachedListAllPurchases,
   cachedListPurchases,
   getRememberedPurchasesCategory,
   invalidatePurchasesForProject,
@@ -66,6 +67,7 @@ import {
   setRememberedPurchasesCategory,
   type PurchasesListKey,
 } from "@/lib/cache/cached-data";
+import { PurchasesExpenseSummary } from "@/components/progress/purchases-expense-summary";
 import { SiteSaveButton } from "@/components/ui/site-save-button";
 import { useInlineSaveFeedback } from "@/components/ui/inline-save-feedback";
 import { usePersistedDraft } from "@/lib/hooks/use-persisted-draft";
@@ -92,14 +94,17 @@ import {
   DEFAULT_RMB_TO_SGD_RATE,
   PURCHASE_CATEGORY_LABELS,
   PURCHASE_CURRENCY_LABELS,
+  PURCHASE_PRODUCT_CATEGORIES,
   PURCHASE_RESPONSIBILITY_LABELS,
   PURCHASE_STATUS_LABELS,
+  PURCHASES_NAV_LABELS,
+  isPurchaseProductCategory,
+  type PurchasesNavKey,
 } from "@/lib/types";
 
-const CATEGORIES: PurchaseCategory[] = [
-  "LIGHTING",
-  "KITCHEN_APPLIANCES",
-  "BATHROOM_SANITARY",
+const NAV_KEYS: PurchasesNavKey[] = [
+  ...PURCHASE_PRODUCT_CATEGORIES,
+  "EXPENSE_SUMMARY",
 ];
 
 const purchasesDraftStore = new Map<string, PurchasesDraftState>();
@@ -211,7 +216,7 @@ function defaultForm(
       ? { lightingSpecifications: emptyLightingSpecs() }
       : {}),
     purchaseResponsibility: asOwner ? "OWNER" : "STUDIO",
-    currency: "RMB",
+    currency: "SGD",
     quantity: null,
     unitPriceRMB: null,
     unitPriceSGD: null,
@@ -238,6 +243,11 @@ function summarizeLocations(locations: string[]) {
     preview: `${locations[0]} / ${locations[1]}`,
     extra: locations.length - 2,
   };
+}
+
+function purchaseAuditLabel(name?: string, uid?: string) {
+  const label = name?.trim() || uid?.trim();
+  return label || "—";
 }
 
 const PURCHASE_ROW_INTERACTIVE_SELECTOR =
@@ -306,9 +316,17 @@ export function PurchasesPanel({
     profile?.uid && project.id
       ? getRememberedPurchasesCategory(profile.uid, project.id)
       : undefined;
-  const [category, setCategory] = useState<PurchaseCategory>(
+  const [category, setCategory] = useState<PurchasesNavKey>(
     remembered || "LIGHTING",
   );
+  const activeProductCategory = isPurchaseProductCategory(category)
+    ? category
+    : null;
+  const [categoryTotals, setCategoryTotals] = useState<Partial<
+    Record<PurchaseCategory, number>
+  > | null>(null);
+  const [categoryTotalsLoading, setCategoryTotalsLoading] = useState(false);
+  const [categoryTotalsError, setCategoryTotalsError] = useState("");
   const [items, setItems] = useState<PurchaseItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -334,14 +352,19 @@ export function PurchasesPanel({
   const canManageAllPurchases =
     !clientMode &&
     (isCreator || access?.effectivePermissions?.editPurchases === true);
-  // Clients are read-only for Purchases (OWNER items only via list filter).
-  // VIEW_ONLY / UPDATE_PROGRESS also cannot manage — only creator/EDITOR.
+  const canEditPurchases = Boolean(
+    profile?.uid && (clientMode || canManageAllPurchases),
+  );
   // Project-scoped actor passed to the write helpers below — derived
   // entirely from the resolved Project access, never the legacy global
   // users/{uid}.role. Firestore Rules independently re-enforce every write.
   const purchaseActor: PurchaseActor | null = profile
     ? {
         uid: profile.uid,
+        displayName:
+          profile.displayName?.trim() ||
+          profile.email?.trim() ||
+          profile.uid,
         canManageAll: canManageAllPurchases,
         isClient: clientMode,
       }
@@ -356,11 +379,13 @@ export function PurchasesPanel({
   const expandTable = !clientMode;
 
   const purchasesParams = useMemo((): PurchasesListKey | null => {
-    if (!profile?.uid || !project.id || !purchaseWs) return null;
+    if (!profile?.uid || !project.id || !purchaseWs || !activeProductCategory) {
+      return null;
+    }
     return {
       projectId: project.id,
       workspaceId: purchaseWs,
-      category,
+      category: activeProductCategory,
       clientOnly: clientMode,
       includePrivateCost: canManageAllPurchases,
       rmbToSgdRate: effectiveRate,
@@ -369,13 +394,48 @@ export function PurchasesPanel({
     profile?.uid,
     project.id,
     purchaseWs,
-    category,
+    activeProductCategory,
     clientMode,
     canManageAllPurchases,
     effectiveRate,
   ]);
 
-  async function reload(active = category, force?: boolean) {
+  const refreshCategoryTotals = useCallback(async () => {
+    if (!profile?.uid || !project.id || !purchaseWs) return;
+    setCategoryTotalsLoading(true);
+    setCategoryTotalsError("");
+    try {
+      const all = await cachedListAllPurchases(profile.uid, {
+        projectId: project.id,
+        workspaceId: purchaseWs,
+        clientOnly: clientMode,
+        includePrivateCost: false,
+        rmbToSgdRate: effectiveRate,
+      });
+      const next: Partial<Record<PurchaseCategory, number>> = {};
+      for (const cat of PURCHASE_PRODUCT_CATEGORIES) {
+        const catItems = all.filter((p) => p.category === cat);
+        next[cat] = summarizeCategory(catItems, effectiveRate).totalSGD;
+      }
+      setCategoryTotals(next);
+    } catch {
+      setCategoryTotals(null);
+      setCategoryTotalsError("Could not load purchase category totals.");
+    } finally {
+      setCategoryTotalsLoading(false);
+    }
+  }, [
+    clientMode,
+    effectiveRate,
+    profile?.uid,
+    project.id,
+    purchaseWs,
+  ]);
+
+  async function reload(
+    active: PurchaseCategory = activeProductCategory ?? "LIGHTING",
+    force?: boolean,
+  ) {
     if (!profile?.uid || !purchasesParams) return [];
     if (force) {
       invalidatePurchasesForProject(profile.uid, project.id, purchaseWs);
@@ -395,6 +455,7 @@ export function PurchasesPanel({
     } else {
       setItems(list);
     }
+    void refreshCategoryTotals();
     return list;
   }
 
@@ -425,6 +486,7 @@ export function PurchasesPanel({
         LIGHTING: {},
         KITCHEN_APPLIANCES: {},
         BATHROOM_SANITARY: {},
+        FURNITURE: {},
       };
       draft.patchesByCategory = cleared;
       draft.rateBaseline = savedRate;
@@ -464,7 +526,7 @@ export function PurchasesPanel({
     manualSave,
     isDirty,
   } = usePersistedDraft<PurchasesDraftState>({
-    enabled: Boolean(canManageAllPurchases && profile?.uid),
+    enabled: Boolean(canEditPurchases && activeProductCategory && profile?.uid),
     save: persistPurchasesDraft,
     onManualSaveSuccess: () => purchaseSaveFeedback.reportSuccess(),
     onManualSaveError: () => purchaseSaveFeedback.reportError(),
@@ -514,6 +576,10 @@ export function PurchasesPanel({
   ]);
 
   useEffect(() => {
+    void refreshCategoryTotals();
+  }, [refreshCategoryTotals]);
+
+  useEffect(() => {
     if (!profile?.uid || !purchasesParams) return;
     setRememberedPurchasesCategory(profile.uid, project.id, category);
     const cached = peekCachedListPurchases(profile.uid, purchasesParams);
@@ -524,7 +590,9 @@ export function PurchasesPanel({
         purchaseWs,
         rate,
       );
-      setItems(mergeCategoryItems(cached, store.patchesByCategory[category]));
+      setItems(
+        mergeCategoryItems(cached, store.patchesByCategory[activeProductCategory!]),
+      );
       setLoading(false);
     }
     let cancelled = false;
@@ -538,7 +606,7 @@ export function PurchasesPanel({
           rate,
         );
         setItems(
-          mergeCategoryItems(list, store.patchesByCategory[category]),
+          mergeCategoryItems(list, store.patchesByCategory[activeProductCategory!]),
         );
         setLoading(false);
       })
@@ -550,7 +618,7 @@ export function PurchasesPanel({
     return () => {
       cancelled = true;
     };
-  }, [profile?.uid, purchasesParams, category, project.id]);
+  }, [profile?.uid, purchasesParams, activeProductCategory, category, project.id]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -580,16 +648,17 @@ export function PurchasesPanel({
       purchaseWs,
       rate,
     );
-    store.patchesByCategory[category] = {
-      ...store.patchesByCategory[category],
+    if (!activeProductCategory) return;
+    store.patchesByCategory[activeProductCategory] = {
+      ...store.patchesByCategory[activeProductCategory],
       [item.id]: {
-        ...store.patchesByCategory[category][item.id],
+        ...store.patchesByCategory[activeProductCategory][item.id],
         ...patch,
       },
     };
     const merged = {
       ...item,
-      ...store.patchesByCategory[category][item.id],
+      ...store.patchesByCategory[activeProductCategory][item.id],
     } as PurchaseItem;
     setItems((prev) => prev.map((p) => (p.id === item.id ? merged : p)));
     if (gallery?.id === item.id) setGallery(merged);
@@ -671,7 +740,7 @@ export function PurchasesPanel({
       </div>
 
       <div className="site-purchase-tabs" role="tablist">
-        {CATEGORIES.map((key) => (
+        {NAV_KEYS.map((key) => (
           <button
             key={key}
             type="button"
@@ -681,76 +750,96 @@ export function PurchasesPanel({
             aria-selected={category === key}
             onClick={() => {
               setCategory(key);
-              setLoading(true);
+              if (isPurchaseProductCategory(key)) setLoading(true);
             }}
           >
-            {PURCHASE_CATEGORY_LABELS[key]}
+            {PURCHASES_NAV_LABELS[key]}
           </button>
         ))}
       </div>
 
-      <div className="site-purchase-summary-simple">
-        <strong>{PURCHASE_CATEGORY_LABELS[category]}</strong>
-        <span>{summary.count} items</span>
-        <span>Total RMB {formatRmb(summary.totalRMB)}</span>
-        <span>Total SGD {formatSgd(summary.totalSGD)}</span>
-        {showPrivateCost ? (
-          <>
-            <span>Total Cost RMB {formatRmb(summary.totalCostRMB)}</span>
-            <span>Total Cost SGD {formatSgd(summary.totalCostSGD)}</span>
-          </>
-        ) : null}
-        <span>Rate {effectiveRate}</span>
-      </div>
-
-      <div className="site-purchase-toolbar">
-        <div className="site-purchase-search">
-          <Search size={15} />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search item name or description…"
-          />
+      {activeProductCategory ? (
+        <div className="site-purchase-summary-simple">
+          <strong>{PURCHASE_CATEGORY_LABELS[activeProductCategory]}</strong>
+          <span>{summary.count} items</span>
+          <span>Total RMB {formatRmb(summary.totalRMB)}</span>
+          <span>Total SGD {formatSgd(summary.totalSGD)}</span>
+          {showPrivateCost ? (
+            <>
+              <span>Total Cost RMB {formatRmb(summary.totalCostRMB)}</span>
+              <span>Total Cost SGD {formatSgd(summary.totalCostSGD)}</span>
+            </>
+          ) : null}
+          <span>Rate {effectiveRate}</span>
         </div>
-        <SiteButton
-          type="button"
-          variant="accent"
-          disabled={printPdfBusy}
-          onClick={() => void onPrintPdf()}
-        >
-          {printPdfBusy ? "Generating..." : "Print PDF"}
-        </SiteButton>
-        {canManageAllPurchases ? (
+      ) : (
+        <div className="site-purchase-summary-simple">
+          <strong>{PURCHASES_NAV_LABELS.EXPENSE_SUMMARY}</strong>
+          <span>Rate {effectiveRate}</span>
+        </div>
+      )}
+
+      {activeProductCategory ? (
+        <div className="site-purchase-toolbar">
+          <div className="site-purchase-search">
+            <Search size={15} />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search item name or description…"
+            />
+          </div>
           <SiteButton
             type="button"
             variant="accent"
-            onClick={() => {
-              setEditing(null);
-              setFormOpen(true);
-            }}
+            disabled={printPdfBusy}
+            onClick={() => void onPrintPdf()}
           >
-            <Plus size={16} /> Add item
+            {printPdfBusy ? "Generating..." : "Print PDF"}
           </SiteButton>
-        ) : null}
-        {canManageAllPurchases ? (
-          <SiteSaveButton
-            className="site-purchase-toolbar-save"
-            state={saveUiState}
-            feedback={purchaseSaveFeedback}
-            onSave={() => onToolbarSave()}
-          />
-        ) : null}
-      </div>
+          {canEditPurchases ? (
+            <SiteButton
+              type="button"
+              variant="accent"
+              onClick={() => {
+                setEditing(null);
+                setFormOpen(true);
+              }}
+            >
+              <Plus size={16} /> Add item
+            </SiteButton>
+          ) : null}
+          {canEditPurchases ? (
+            <SiteSaveButton
+              className="site-purchase-toolbar-save"
+              state={saveUiState}
+              feedback={purchaseSaveFeedback}
+              onSave={() => onToolbarSave()}
+            />
+          ) : null}
+        </div>
+      ) : null}
 
       {error ? (
         <p style={{ color: "var(--site-danger)", fontSize: 13 }}>{error}</p>
       ) : null}
 
-      {loading ? (
+      {!activeProductCategory ? (
+        <PurchasesExpenseSummary
+          projectId={project.id}
+          workspaceId={purchaseWs}
+          rate={effectiveRate}
+          categoryTotals={categoryTotals}
+          totalsLoading={categoryTotalsLoading}
+          totalsError={categoryTotalsError}
+          actor={purchaseActor}
+          clientMode={clientMode}
+        />
+      ) : loading ? (
         <p className="site-3d-empty">Loading…</p>
       ) : !filtered.length ? (
         <div className="site-empty">
-          <strong>No items in {PURCHASE_CATEGORY_LABELS[category]}</strong>
+          <strong>No items in {PURCHASE_CATEGORY_LABELS[activeProductCategory]}</strong>
           <p style={{ marginTop: 8 }}>Add products for this sheet.</p>
         </div>
       ) : (
@@ -762,7 +851,9 @@ export function PurchasesPanel({
                   className={[
                     "site-purchase-table",
                     "site-purchase-table-simple",
-                    category === "LIGHTING" ? "is-lighting" : "is-simple",
+                    activeProductCategory === "LIGHTING"
+                      ? "is-lighting"
+                      : "is-simple",
                     showPrivateCost ? "is-with-cost" : "",
                   ]
                     .filter(Boolean)
@@ -773,7 +864,7 @@ export function PurchasesPanel({
                     <col className="col-item" />
                     <col className="col-desc" />
                     <col className="col-location" />
-                    {category === "LIGHTING" ? (
+                    {activeProductCategory === "LIGHTING" ? (
                       <col className="col-specs" />
                     ) : null}
                     <col className="col-by" />
@@ -789,6 +880,8 @@ export function PurchasesPanel({
                       </>
                     ) : null}
                     <col className="col-status" />
+                    <col className="col-created-by" />
+                    <col className="col-updated-by" />
                     <col className="col-action" />
                     <col className="col-more" />
                   </colgroup>
@@ -798,7 +891,7 @@ export function PurchasesPanel({
                       <th>Item</th>
                       <th>Description</th>
                       <th>Location</th>
-                      {category === "LIGHTING" ? (
+                      {activeProductCategory === "LIGHTING" ? (
                         <th>Specifications</th>
                       ) : null}
                       <th>Purchased by</th>
@@ -814,6 +907,8 @@ export function PurchasesPanel({
                         </>
                       ) : null}
                       <th>Status</th>
+                      <th>Created by</th>
+                      <th>Updated by</th>
                       <th>Action</th>
                       <th>More</th>
                     </tr>
@@ -823,9 +918,10 @@ export function PurchasesPanel({
                       <PurchaseRow
                         key={item.id}
                         item={item}
-                        showLightingSpecs={category === "LIGHTING"}
+                        showLightingSpecs={activeProductCategory === "LIGHTING"}
                         showPrivateCost={showPrivateCost}
                         canManageAll={canManageAllPurchases}
+                        canEdit={canEditPurchases}
                         clientMode={clientMode}
                         rate={effectiveRate}
                         onGallery={() => setGallery(item)}
@@ -843,7 +939,7 @@ export function PurchasesPanel({
                             rate,
                             purchaseWs,
                           );
-                          await reload(category, true);
+                          await reload(activeProductCategory, true);
                         }}
                         onDelete={async () => {
                           if (!purchaseActor) return;
@@ -861,12 +957,12 @@ export function PurchasesPanel({
                               purchaseWs,
                               rate,
                             );
-                            for (const cat of CATEGORIES) {
+                            for (const cat of PURCHASE_PRODUCT_CATEGORIES) {
                               delete store.patchesByCategory[cat][item.id];
                             }
                             updateDraft(() => structuredClone(store));
                           }
-                          await reload(category, true);
+                          await reload(activeProductCategory, true);
                         }}
                       />
                     ))}
@@ -945,7 +1041,7 @@ export function PurchasesPanel({
                   {item.action ? (
                     <p className="site-purchase-card-action">{item.action}</p>
                   ) : null}
-                  {canManageAllPurchases ? (
+                  {canEditPurchases ? (
                     <div
                       style={{ display: "flex", gap: 8, marginTop: 8 }}
                       data-purchase-row-ignore
@@ -971,7 +1067,7 @@ export function PurchasesPanel({
 
       {formOpen ? (
         <PurchaseFormSheet
-          category={category}
+          category={activeProductCategory ?? editing?.category ?? "LIGHTING"}
           rate={effectiveRate}
           user={purchaseActor}
           initial={editing}
@@ -1006,7 +1102,10 @@ export function PurchasesPanel({
             } else {
               saved = await createPurchase(
                 project.id,
-                { ...draft, category },
+                {
+                  ...draft,
+                  category: activeProductCategory ?? draft.category,
+                },
                 purchaseActor,
                 rate,
                 purchaseWs,
@@ -1046,14 +1145,14 @@ export function PurchasesPanel({
                 purchaseWs,
                 rate,
               );
-              for (const cat of CATEGORIES) {
+              for (const cat of PURCHASE_PRODUCT_CATEGORIES) {
                 delete store.patchesByCategory[cat][saved.id];
               }
               updateDraft(() => structuredClone(store));
             }
             setFormOpen(false);
             setEditing(null);
-            await reload(category, true);
+            await reload(activeProductCategory ?? "LIGHTING", true);
           }}
         />
       ) : null}
@@ -1062,7 +1161,7 @@ export function PurchasesPanel({
         <PurchaseGallery
           item={galleryItem}
           user={purchaseActor}
-          canManage={canManageAllPurchases}
+          canManage={canEditPurchases}
           showPrivateCost={showPrivateCost}
           projectId={project.id}
           workspaceId={purchaseWs}
@@ -1070,7 +1169,7 @@ export function PurchasesPanel({
           onClose={() => setGallery(null)}
           onChanged={async () => {
             const openId = galleryItem.id;
-            const list = await reload(category, true);
+            const list = await reload(activeProductCategory ?? "LIGHTING", true);
             const next = list.find((p) => p.id === openId);
             if (next) setGallery(next);
           }}
@@ -1436,6 +1535,7 @@ function PurchaseRow({
   showLightingSpecs,
   showPrivateCost,
   canManageAll,
+  canEdit,
   clientMode,
   rate,
   onGallery,
@@ -1447,8 +1547,9 @@ function PurchaseRow({
   item: PurchaseItem;
   showLightingSpecs: boolean;
   showPrivateCost: boolean;
-  /** Creator or EDITOR-preset colleague only — matches editPurchases. */
+  /** Creator or EDITOR-preset colleague — delete, duplicate, private cost. */
   canManageAll: boolean;
+  canEdit: boolean;
   clientMode: boolean;
   rate: number;
   onGallery: () => void;
@@ -1457,8 +1558,7 @@ function PurchaseRow({
   onDuplicate: () => void;
   onDelete: () => void;
 }) {
-  // Clients never edit Purchase details or photos.
-  const editable = canManageAll;
+  const editable = canEdit;
   const [menuOpen, setMenuOpen] = useState(false);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const isSgd = item.currency === "SGD";
@@ -1505,7 +1605,7 @@ function PurchaseRow({
         </td>
       ) : null}
       <td>
-        {editable && !clientMode ? (
+        {editable ? (
           <select
             className="site-purchase-inline"
             value={item.purchaseResponsibility}
@@ -1630,6 +1730,12 @@ function PurchaseRow({
             {PURCHASE_STATUS_LABELS[item.purchaseStatus]}
           </span>
         )}
+      </td>
+      <td>{purchaseAuditLabel(item.createdByName, item.createdBy)}</td>
+      <td>
+        {item.updatedBy
+          ? purchaseAuditLabel(item.updatedByName, item.updatedBy)
+          : "—"}
       </td>
       <td>
         {editable ? (

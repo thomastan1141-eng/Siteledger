@@ -23,7 +23,7 @@ import {
   type ManagedAccountSummary,
 } from "@/lib/services/admin-users";
 import { listPurchases } from "@/lib/services/purchases";
-import type { PurchaseCategory, PurchaseItem } from "@/lib/types";
+import type { PurchaseItem, PurchasesNavKey } from "@/lib/types";
 import { listSchedule } from "@/lib/services/schedule";
 import { listUpdates } from "@/lib/services/updates";
 import { listLatestMedia, countMediaPages } from "@/lib/services/media-pagination";
@@ -38,7 +38,7 @@ import {
 export type PurchasesListKey = {
   projectId: string;
   workspaceId: string;
-  category: PurchaseCategory;
+  category: import("@/lib/types").PurchaseCategory;
   clientOnly: boolean;
   includePrivateCost: boolean;
   rmbToSgdRate: number;
@@ -60,21 +60,49 @@ function purchasesKey(p: PurchasesListKey) {
   ].join(":");
 }
 
-const purchasesCategoryMemory = new Map<string, PurchaseCategory>();
+const purchasesCategoryMemory = new Map<string, PurchasesNavKey>();
 
 export function getRememberedPurchasesCategory(
   uid: string,
   projectId: string,
-): PurchaseCategory | undefined {
+): PurchasesNavKey | undefined {
   return purchasesCategoryMemory.get(`${uid}:${projectId}`);
 }
 
 export function setRememberedPurchasesCategory(
   uid: string,
   projectId: string,
-  category: PurchaseCategory,
+  category: PurchasesNavKey,
 ) {
   purchasesCategoryMemory.set(`${uid}:${projectId}`, category);
+}
+
+export type PurchasesAllListKey = Omit<PurchasesListKey, "category">;
+
+export async function cachedListAllPurchases(
+  uid: string,
+  params: PurchasesAllListKey,
+) {
+  const { data } = await fetchScoped(
+    uid,
+    [
+      "purchases-all",
+      params.projectId,
+      params.workspaceId,
+      params.clientOnly ? "client" : "staff",
+      params.includePrivateCost ? "cost" : "public",
+      String(params.rmbToSgdRate),
+    ].join(":"),
+    () =>
+      listPurchases(params.projectId, {
+        rmbToSgdRate: params.rmbToSgdRate,
+        workspaceId: params.workspaceId,
+        clientOnly: params.clientOnly,
+        includePrivateCost: params.includePrivateCost,
+      }),
+    { staleTimeMs: STALE.purchases, revalidate: true },
+  );
+  return data;
 }
 
 export async function cachedProjectResolve(
@@ -184,6 +212,7 @@ export function invalidatePurchasesForProject(
   workspaceId: string,
 ) {
   invalidateScopedPrefix(uid, `purchases:${projectId}:${workspaceId}:`);
+  invalidateScopedPrefix(uid, `purchases-all:${projectId}:${workspaceId}:`);
 }
 
 export function patchPurchasesCategoryCache(

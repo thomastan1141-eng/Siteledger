@@ -53,11 +53,22 @@ import { DEFAULT_RMB_TO_SGD_RATE } from "../types";
  */
 export type PurchaseActor = {
   uid: string;
-  /** Creator or colleague with editPurchases — may manage any Purchase. */
+  displayName: string;
+  /** Creator or colleague with editPurchases — delete, duplicate, private cost. */
   canManageAll: boolean;
-  /** Assigned Client member — may only READ OWNER-responsibility items. */
+  /** Assigned Client member — may edit public purchase fields on the Project. */
   isClient: boolean;
 };
+
+export function canEditPurchase(actor: PurchaseActor | null | undefined) {
+  if (!actor) return false;
+  return actor.canManageAll || actor.isClient;
+}
+
+function actorDisplayName(actor: PurchaseActor) {
+  const name = actor.displayName?.trim();
+  return name || actor.uid;
+}
 
 /** Workspace is always the Project's own workspaceId — never a fallback to
  *  the caller's defaultWorkspaceId/companyId profile fields, which would be
@@ -384,11 +395,13 @@ function normalizeCategory(raw: unknown): PurchaseCategory {
   if (
     value === "LIGHTING" ||
     value === "KITCHEN_APPLIANCES" ||
-    value === "BATHROOM_SANITARY"
+    value === "BATHROOM_SANITARY" ||
+    value === "FURNITURE"
   ) {
     return value;
   }
   const lower = value.toLowerCase();
+  if (lower.includes("furniture")) return "FURNITURE";
   if (lower.includes("kitchen") || lower.includes("appliance")) {
     return "KITCHEN_APPLIANCES";
   }
@@ -531,13 +544,52 @@ export function mapPurchase(
     purchaseStatus: normalizeStatus(data.purchaseStatus),
     action: String(data.action || ""),
     createdBy: String(data.createdBy || ""),
-    updatedBy: String(data.updatedBy || ""),
-    // Keep empty when missing so chronological sort stays stable for legacy rows.
+    createdByName: data.createdByName ? String(data.createdByName) : "",
+    updatedBy: data.updatedBy ? String(data.updatedBy) : "",
+    updatedByName: data.updatedByName ? String(data.updatedByName) : "",
     createdAt: serializePurchaseTimestamp(data.createdAt),
-    updatedAt:
-      serializePurchaseTimestamp(data.updatedAt) ||
-      serializePurchaseTimestamp(data.createdAt),
+    updatedAt: data.updatedBy
+      ? serializePurchaseTimestamp(data.updatedAt)
+      : "",
   };
+}
+
+function purchasePhotosSignature(photos: PurchasePhoto[]) {
+  return JSON.stringify(
+    photos.map((p) => ({
+      id: p.id,
+      url: p.url,
+      storagePath: p.storagePath,
+    })),
+  );
+}
+
+function hasPublicPurchaseChanges(
+  existing: PurchaseItem,
+  payload: Record<string, unknown>,
+) {
+  for (const [key, value] of Object.entries(payload)) {
+    const prev = (existing as unknown as Record<string, unknown>)[key];
+    if (key === "photos") {
+      if (
+        purchasePhotosSignature(prev as PurchasePhoto[]) !==
+        purchasePhotosSignature(value as PurchasePhoto[])
+      ) {
+        return true;
+      }
+      continue;
+    }
+    if (key === "locations") {
+      if (JSON.stringify(prev) !== JSON.stringify(value)) return true;
+      continue;
+    }
+    if (key === "lightingSpecifications") {
+      if (JSON.stringify(prev ?? {}) !== JSON.stringify(value ?? {})) return true;
+      continue;
+    }
+    if (prev !== value) return true;
+  }
+  return false;
 }
 
 /**
@@ -552,12 +604,11 @@ export function canManagePurchase(
   return actor?.canManageAll === true;
 }
 
-/** Clients never manage Purchase photos — creator/EDITOR only. */
 export function canManagePurchasePhotos(
   actor: PurchaseActor | null | undefined,
   _item?: Pick<PurchaseItem, "purchaseResponsibility">,
 ) {
-  return actor?.canManageAll === true;
+  return canEditPurchase(actor);
 }
 
 export function canViewPurchase(
@@ -637,8 +688,8 @@ export async function createPurchase(
   rmbToSgdRate = DEFAULT_RMB_TO_SGD_RATE,
   workspaceId?: string,
 ) {
-  if (actor.isClient) {
-    throw new Error("Clients cannot create Purchase items.");
+  if (!canEditPurchase(actor)) {
+    throw new Error("You do not have permission to create purchase items.");
   }
 
   const ws = purchaseWorkspace(workspaceId);
@@ -671,9 +722,11 @@ export async function createPurchase(
     purchaseStatus: input.purchaseStatus,
     action: input.action?.trim() || "",
     createdBy: actor.uid,
-    updatedBy: actor.uid,
+    createdByName: actorDisplayName(actor),
     createdAt: now,
-    updatedAt: now,
+    updatedBy: "",
+    updatedByName: "",
+    updatedAt: "",
     // Lighting-only. Never write lightingSpecifications: undefined — Firestore
     // rejects undefined field values (Kitchen / Bathroom create was failing).
     ...(category === "LIGHTING"
@@ -711,10 +764,14 @@ export async function createPurchase(
     return item;
   }
 
+  const { updatedBy: _u, updatedByName: _un, updatedAt: _ut, ...createData } =
+    data;
+  void _u;
+  void _un;
+  void _ut;
   const refDoc = await addDoc(collection(getFirebaseDb(), purchasesPath(projectId, ws)), {
-    ...data,
+    ...createData,
     createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
   });
   const created: PurchaseItem = { id: refDoc.id, ...data };
   if (
@@ -741,13 +798,14 @@ export async function updatePurchase(
   actor: PurchaseActor,
   rmbToSgdRate = DEFAULT_RMB_TO_SGD_RATE,
   workspaceId?: string,
+  options?: { touchAudit?: boolean },
 ) {
   const ws = purchaseWorkspace(workspaceId);
   const existing = (await listPurchases(projectId, { rmbToSgdRate, workspaceId: ws })).find(
     (p) => p.id === purchaseId,
   );
   if (!existing) throw new Error("Purchase item not found");
-  if (actor.isClient || !canManagePurchase(actor, existing)) {
+  if (!canEditPurchase(actor)) {
     throw new Error("You do not have permission to edit this item.");
   }
 
@@ -788,8 +846,6 @@ export async function updatePurchase(
     totalSGD: totals.totalSGD,
     purchaseStatus: patch.purchaseStatus ?? existing.purchaseStatus,
     action: (patch.action ?? existing.action ?? "").trim(),
-    updatedBy: actor.uid,
-    updatedAt: nowIso(),
     // Lighting-only. Omit for Kitchen / Bathroom — never write undefined.
     ...(category === "LIGHTING"
       ? {
@@ -815,22 +871,61 @@ export async function updatePurchase(
       : {}),
   };
 
+  const touchAudit = options?.touchAudit !== false;
+  const publicChanged = hasPublicPurchaseChanges(
+    existing,
+    payload as Record<string, unknown>,
+  );
+  const wantsCost =
+    actor.canManageAll &&
+    patch.unitCost !== undefined &&
+    !actor.isClient;
+  const existingCost = await readPrivateCost(projectId, purchaseId, ws);
+  const nextCostValue =
+    patch.unitCost === null
+      ? null
+      : patch.unitCost != null && Number.isFinite(Number(patch.unitCost))
+        ? Number(patch.unitCost)
+        : undefined;
+  const costChanged =
+    wantsCost &&
+    nextCostValue !== undefined &&
+    (nextCostValue === null
+      ? existingCost != null
+      : existingCost?.unitCost !== nextCostValue);
+
+  if (!publicChanged && !costChanged) {
+    return mergePrivateCost(
+      { ...existing, id: purchaseId },
+      existingCost,
+    );
+  }
+
+  const auditPatch =
+    touchAudit && publicChanged
+      ? {
+          updatedBy: actor.uid,
+          updatedByName: actorDisplayName(actor),
+          updatedAt: nowIso(),
+        }
+      : {};
+
+  const writePayload = { ...payload, ...auditPatch };
+
   if (AUTH_BYPASS) {
     demoPurchases = demoPurchases.map((p) =>
-      p.id === purchaseId ? { ...p, ...payload } : p,
+      p.id === purchaseId ? { ...p, ...writePayload } : p,
     );
   } else {
     await updateDoc(doc(getFirebaseDb(), purchasesPath(projectId, ws), purchaseId), {
-      ...payload,
-      updatedAt: serverTimestamp(),
+      ...writePayload,
+      ...(auditPatch.updatedAt ? { updatedAt: serverTimestamp() } : {}),
     });
   }
-
-  const existingCost = await readPrivateCost(projectId, purchaseId, ws);
   const costInPatch = Object.prototype.hasOwnProperty.call(patch, "unitCost");
   let mergedCost: PurchasePrivateCost | null = existingCost;
 
-  if (costInPatch) {
+  if (costInPatch && actor.canManageAll && !actor.isClient) {
     if (patch.unitCost == null || !Number.isFinite(Number(patch.unitCost))) {
       await deletePrivateCost(projectId, purchaseId, ws);
       mergedCost = null;
@@ -856,7 +951,7 @@ export async function updatePurchase(
   }
 
   return mergePrivateCost(
-    { ...existing, ...payload, id: purchaseId },
+    { ...existing, ...writePayload, id: purchaseId },
     mergedCost,
   );
 }
@@ -887,6 +982,7 @@ export async function recalculatePurchaseTotals(
       actor,
       rmbToSgdRate,
       ws,
+      { touchAudit: false },
     );
   }
   if (AUTH_BYPASS) {
@@ -1009,7 +1105,7 @@ export async function uploadPurchasePhotos(
     (p) => p.id === purchaseId,
   );
   if (!existing) throw new Error("Purchase item not found");
-  if (actor.isClient || !canManagePurchasePhotos(actor, existing)) {
+  if (!canManagePurchasePhotos(actor, existing)) {
     throw new Error("You do not have permission to upload photos.");
   }
 
@@ -1125,7 +1221,7 @@ export async function removePurchasePhoto(
     (p) => p.id === purchaseId,
   );
   if (!existing) throw new Error("Purchase item not found");
-  if (actor.isClient || !canManagePurchasePhotos(actor, existing)) {
+  if (!canManagePurchasePhotos(actor, existing)) {
     throw new Error("You do not have permission to remove photos.");
   }
   const target = existing.photos.find((p) => p.id === photoId);

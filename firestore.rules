@@ -580,16 +580,23 @@ service cloud.firestore {
         match /purchases/{purchaseId} {
           // ACTIVE Client may READ all purchase records (OWNER + STUDIO).
           // Purchases themselves are not private from Client — only
-          // purchases/{id}/private/cost is. Clients have no write path.
+          // purchases/{id}/private/cost is. Assigned clients may create/update
+          // public purchase fields but never private cost.
           allow read: if canManageProject(companyId, projectId)
             || colleagueAllows(companyId, projectId, 'viewPurchases')
             || isAssignedClient(companyId, projectId);
 
           allow create: if canManageProject(companyId, projectId)
-            || colleagueAllows(companyId, projectId, 'editPurchases');
+            || colleagueAllows(companyId, projectId, 'editPurchases')
+            || isAssignedClient(companyId, projectId);
 
           allow update: if canManageProject(companyId, projectId)
-            || colleagueAllows(companyId, projectId, 'editPurchases');
+            || colleagueAllows(companyId, projectId, 'editPurchases')
+            || (
+              isAssignedClient(companyId, projectId)
+              && !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['createdBy', 'createdByName', 'createdAt'])
+            );
 
           allow delete: if canManageProject(companyId, projectId)
             || colleagueAllows(companyId, projectId, 'editPurchases');
@@ -601,6 +608,17 @@ service cloud.firestore {
             allow read, create, update, delete: if canManageProject(companyId, projectId)
               || colleagueAllows(companyId, projectId, 'editPurchases');
           }
+        }
+
+        match /summary/{summaryId} {
+          allow read: if canManageProject(companyId, projectId)
+            || colleagueAllows(companyId, projectId, 'viewPurchases')
+            || isAssignedClient(companyId, projectId);
+          allow create, update: if canManageProject(companyId, projectId)
+            || colleagueAllows(companyId, projectId, 'editPurchases')
+            || isAssignedClient(companyId, projectId);
+          allow delete: if canManageProject(companyId, projectId)
+            || colleagueAllows(companyId, projectId, 'editPurchases');
         }
       }
     }

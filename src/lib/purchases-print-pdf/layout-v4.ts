@@ -54,4 +54,5 @@ export const SCHEDULE_TITLES = {
   LIGHTING: "Lighting Schedule",
   KITCHEN_APPLIANCES: "Kitchen Appliances Schedule",
   BATHROOM_SANITARY: "Bathroom Sanitary Schedule",
+  FURNITURE: "Furniture Schedule",
 } as const;
