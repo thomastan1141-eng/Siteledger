@@ -22,6 +22,7 @@ import {
 import { ScheduleStatusPill } from "./status";
 import { useInlineSaveFeedback } from "@/components/ui/inline-save-feedback";
 import { SiteSaveButton } from "@/components/ui/site-save-button";
+import { useBackdropPointerDismiss } from "@/lib/hooks/use-backdrop-pointer-dismiss";
 
 export function ManageStagesDialog({
   projectId,
@@ -50,6 +51,7 @@ export function ManageStagesDialog({
   const [dragId, setDragId] = useState<string | null>(null);
   const [renameBusyId, setRenameBusyId] = useState<string | null>(null);
   const stageRenameFeedback = useInlineSaveFeedback();
+  const backdropDismiss = useBackdropPointerDismiss(onClose);
 
   async function reload() {
     const next = await listSchedule(projectId, { workspaceId });
@@ -193,7 +195,7 @@ export function ManageStagesDialog({
   }
 
   return (
-    <div className="site-sheet-backdrop" onClick={onClose}>
+    <div className="site-sheet-backdrop" {...backdropDismiss}>
       <div
         className="site-sheet site-sheet-wide"
         onClick={(e) => e.stopPropagation()}

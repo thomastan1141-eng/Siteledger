@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect } from "react";
 import { ChevronLeft, ChevronRight, Download, X } from "lucide-react";
+import { useBackdropPointerDismiss } from "@/lib/hooks/use-backdrop-pointer-dismiss";
 import type { Project3DImage } from "@/lib/types";
 
 export async function downloadProject3dImage(image: Project3DImage) {
@@ -61,6 +62,8 @@ export function Overview3DLightbox({
     };
   }, []);
 
+  const backdropDismiss = useBackdropPointerDismiss(onClose);
+
   if (!image) return null;
 
   return (
@@ -69,7 +72,7 @@ export function Overview3DLightbox({
       role="dialog"
       aria-modal="true"
       aria-label="Image preview"
-      onClick={onClose}
+      {...backdropDismiss}
     >
       <div
         className="site-3d-lightbox-inner"

@@ -7,6 +7,7 @@ import {
   SiteInput,
 } from "@/components/progress/primitives";
 import type { ManagedAccountSummary } from "@/lib/services/admin-users";
+import { useBackdropPointerDismiss } from "@/lib/hooks/use-backdrop-pointer-dismiss";
 
 type Props = {
   account: ManagedAccountSummary;
@@ -24,6 +25,9 @@ export function DeleteAccountDialog({
   onConfirm,
 }: Props) {
   const [confirmEmail, setConfirmEmail] = useState("");
+  const backdropDismiss = useBackdropPointerDismiss(() => {
+    if (!busy) onCancel();
+  });
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -36,9 +40,7 @@ export function DeleteAccountDialog({
       onSubmit={onSubmit}
       className="site-sheet-backdrop"
       style={{ display: "grid", placeItems: "center" }}
-      onClick={() => {
-        if (!busy) onCancel();
-      }}
+      {...backdropDismiss}
     >
       <div
         className="site-sheet"

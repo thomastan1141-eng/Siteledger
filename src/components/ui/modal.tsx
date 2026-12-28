@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, type ReactNode } from "react";
+import { useBackdropPointerDismiss } from "@/lib/hooks/use-backdrop-pointer-dismiss";
 import { cn } from "@/lib/utils";
 
 export function Modal({
@@ -25,6 +26,8 @@ export function Modal({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
+  const backdropDismiss = useBackdropPointerDismiss(onClose);
+
   if (!open) return null;
 
   return (
@@ -33,7 +36,7 @@ export function Modal({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      onClick={onClose}
+      {...backdropDismiss}
     >
       <div
         className={cn("sl-modal", className)}

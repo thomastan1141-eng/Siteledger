@@ -2,6 +2,7 @@
 
 import { SiteButton } from "@/components/progress/primitives";
 import { SimpleMediaUploader } from "@/components/media/simple-media-uploader";
+import { useBackdropPointerDismiss } from "@/lib/hooks/use-backdrop-pointer-dismiss";
 
 export function MediaLibraryUploadDialog({
   open,
@@ -16,6 +17,8 @@ export function MediaLibraryUploadDialog({
   onClose: () => void;
   onUploaded: () => void;
 }) {
+  const backdropDismiss = useBackdropPointerDismiss(onClose);
+
   if (!open) return null;
 
   return (
@@ -24,9 +27,7 @@ export function MediaLibraryUploadDialog({
       aria-modal
       aria-labelledby="media-library-upload-title"
       className="site-media-upload-dialog-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      {...backdropDismiss}
     >
       <div className="site-media-upload-dialog">
         <div className="site-media-upload-dialog-header">

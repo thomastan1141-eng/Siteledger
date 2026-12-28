@@ -69,6 +69,7 @@ import {
 import { SiteSaveButton } from "@/components/ui/site-save-button";
 import { useInlineSaveFeedback } from "@/components/ui/inline-save-feedback";
 import { usePersistedDraft } from "@/lib/hooks/use-persisted-draft";
+import { useBackdropPointerDismiss } from "@/lib/hooks/use-backdrop-pointer-dismiss";
 import {
   emptyPurchasesDraft,
   flushPurchasesDraft,
@@ -2179,6 +2180,7 @@ function PurchaseFormSheet({
     () => bindExternalFileDrop(ingestFormPhotoFiles),
     [ingestFormPhotoFiles],
   );
+  const backdropDismiss = useBackdropPointerDismiss(onClose);
 
   function setLighting<K extends keyof LightingSpecifications>(
     key: K,
@@ -2234,7 +2236,7 @@ function PurchaseFormSheet({
   }
 
   return (
-    <div className="site-sheet-backdrop" onClick={onClose}>
+    <div className="site-sheet-backdrop" {...backdropDismiss}>
       <div
         className="site-sheet site-sheet-wide site-purchase-form-sheet"
         onClick={(e) => e.stopPropagation()}
@@ -2662,9 +2664,10 @@ function PurchaseGallery({
       }),
     [uploadDetailPhotoFiles],
   );
+  const backdropDismiss = useBackdropPointerDismiss(onClose);
 
   return (
-    <div className="site-sheet-backdrop" onClick={onClose}>
+    <div className="site-sheet-backdrop" {...backdropDismiss}>
       <div
         className="site-sheet site-sheet-purchase-detail"
         onClick={(e) => e.stopPropagation()}
