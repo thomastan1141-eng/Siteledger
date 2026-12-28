@@ -9,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -125,6 +126,65 @@ type PendingPhoto = {
   file: File;
   previewUrl: string;
 };
+
+function isExternalFileDrag(e: { dataTransfer: DataTransfer | null }) {
+  if (!e.dataTransfer) return false;
+  return Array.from(e.dataTransfer.types).includes("Files");
+}
+
+/** Same effective filter as PhotoField file input accept="image/*". */
+function imageFilesFromFileList(files: FileList | File[]): File[] {
+  return Array.from(files).filter(
+    (file) =>
+      file.type.startsWith("image/") ||
+      /\.(jpe?g|png|gif|webp|avif|bmp|heic|heif)$/i.test(file.name),
+  );
+}
+
+function appendPendingPhotosFromFiles(
+  files: FileList | File[],
+  ctx: {
+    pending: PendingPhoto[];
+    existing: PurchasePhoto[];
+    coverImageUrl?: string;
+  },
+  onPendingChange: (photos: PendingPhoto[]) => void,
+  onCoverChange: (url: string, pendingId?: string | null) => void,
+) {
+  const imageFiles = imageFilesFromFileList(files);
+  if (!imageFiles.length) return;
+  const added: PendingPhoto[] = imageFiles.map((file) => ({
+    id: `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    file,
+    previewUrl: URL.createObjectURL(file),
+  }));
+  onPendingChange([...ctx.pending, ...added]);
+  if (!ctx.coverImageUrl && !ctx.existing.length && added[0]) {
+    onCoverChange(added[0].previewUrl, added[0].id);
+  }
+}
+
+function bindExternalFileDrop(
+  onFiles: (files: File[]) => void,
+): {
+  onDragOverCapture: (e: DragEvent) => void;
+  onDropCapture: (e: DragEvent) => void;
+} {
+  return {
+    onDragOverCapture: (e) => {
+      if (!isExternalFileDrag(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    },
+    onDropCapture: (e) => {
+      if (!isExternalFileDrag(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const picked = imageFilesFromFileList(e.dataTransfer.files);
+      if (picked.length) onFiles(picked);
+    },
+  };
+}
 
 /** Local Add/Edit form state — unfilled numeric fields use null (empty input). */
 type PurchaseFormState = Omit<
@@ -1838,17 +1898,12 @@ function PhotoField({
         multiple
         hidden
         onChange={(e) => {
-          const files = Array.from(e.target.files || []);
-          if (!files.length) return;
-          const added: PendingPhoto[] = files.map((file) => ({
-            id: `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            file,
-            previewUrl: URL.createObjectURL(file),
-          }));
-          onPendingChange([...pending, ...added]);
-          if (!coverImageUrl && !existing.length && added[0]) {
-            onCoverChange(added[0].previewUrl, added[0].id);
-          }
+          appendPendingPhotosFromFiles(
+            e.target.files || [],
+            { pending, existing, coverImageUrl },
+            onPendingChange,
+            onCoverChange,
+          );
           e.target.value = "";
         }}
       />
@@ -2073,6 +2128,58 @@ function PurchaseFormSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const resolvedCoverImageUrl =
+    coverPendingId
+      ? pending.find((p) => p.id === coverPendingId)?.previewUrl ||
+        form.coverImageUrl
+      : form.coverImageUrl;
+
+  const formPhotoCtxRef = useRef({
+    pending,
+    existing: form.photos || [],
+    coverImageUrl: resolvedCoverImageUrl,
+  });
+  formPhotoCtxRef.current = {
+    pending,
+    existing: form.photos || [],
+    coverImageUrl: resolvedCoverImageUrl,
+  };
+
+  const onFormPhotoCoverChange = useCallback(
+    (coverImageUrl: string, pendingId?: string | null) => {
+      if (pendingId) {
+        setCoverPendingId(pendingId);
+        setForm((s) => ({ ...s, coverImageUrl }));
+      } else {
+        setCoverPendingId(null);
+        setForm((s) => ({ ...s, coverImageUrl }));
+      }
+    },
+    [],
+  );
+
+  const ingestFormPhotoFiles = useCallback(
+    (files: File[]) => {
+      appendPendingPhotosFromFiles(
+        files,
+        formPhotoCtxRef.current,
+        (next) => {
+          setPending(next);
+          setCoverPendingId((id) =>
+            id && !next.some((p) => p.id === id) ? null : id,
+          );
+        },
+        onFormPhotoCoverChange,
+      );
+    },
+    [onFormPhotoCoverChange],
+  );
+
+  const formFileDropHandlers = useMemo(
+    () => bindExternalFileDrop(ingestFormPhotoFiles),
+    [ingestFormPhotoFiles],
+  );
+
   function setLighting<K extends keyof LightingSpecifications>(
     key: K,
     value: string,
@@ -2131,6 +2238,7 @@ function PurchaseFormSheet({
       <div
         className="site-sheet site-sheet-wide site-purchase-form-sheet"
         onClick={(e) => e.stopPropagation()}
+        {...formFileDropHandlers}
       >
         <div className="site-sheet-head">
           <div>
@@ -2174,12 +2282,7 @@ function PurchaseFormSheet({
           <SiteField label="Product photos">
             <PhotoField
               existing={form.photos || []}
-              coverImageUrl={
-                coverPendingId
-                  ? pending.find((p) => p.id === coverPendingId)?.previewUrl ||
-                    form.coverImageUrl
-                  : form.coverImageUrl
-              }
+              coverImageUrl={resolvedCoverImageUrl}
               pending={pending}
               onExistingChange={(photos) => {
                 const removed = (form.photos || [])
@@ -2190,15 +2293,7 @@ function PurchaseFormSheet({
                 }
                 setForm((s) => ({ ...s, photos }));
               }}
-              onCoverChange={(coverImageUrl, pendingId) => {
-                if (pendingId) {
-                  setCoverPendingId(pendingId);
-                  setForm((s) => ({ ...s, coverImageUrl }));
-                } else {
-                  setCoverPendingId(null);
-                  setForm((s) => ({ ...s, coverImageUrl }));
-                }
-              }}
+              onCoverChange={onFormPhotoCoverChange}
               onPendingChange={(next) => {
                 setPending(next);
                 if (
@@ -2534,6 +2629,40 @@ function PurchaseGallery({
     }
   }, [photos.length, index]);
 
+  const uploadDetailPhotoFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const imageFiles = imageFilesFromFileList(files);
+      if (!imageFiles.length || !canEdit || !user) return;
+      await uploadPurchasePhotos(
+        projectId,
+        item.id,
+        imageFiles,
+        user,
+        rate,
+        undefined,
+        workspaceId,
+      );
+      await onChanged();
+    },
+    [
+      canEdit,
+      item.id,
+      onChanged,
+      projectId,
+      rate,
+      user,
+      workspaceId,
+    ],
+  );
+
+  const detailMediaDropHandlers = useMemo(
+    () =>
+      bindExternalFileDrop((picked) => {
+        void uploadDetailPhotoFiles(picked);
+      }),
+    [uploadDetailPhotoFiles],
+  );
+
   return (
     <div className="site-sheet-backdrop" onClick={onClose}>
       <div
@@ -2552,7 +2681,10 @@ function PurchaseGallery({
           </SiteButton>
         </div>
         <div className="site-sheet-body site-purchase-detail-body">
-          <div className="site-purchase-detail-media">
+          <div
+            className="site-purchase-detail-media"
+            {...(canEdit && user ? detailMediaDropHandlers : {})}
+          >
             {photos.length ? (
               <>
                 <div className="site-purchase-detail-hero">
@@ -2617,18 +2749,7 @@ function PurchaseGallery({
                 multiple
                 hidden
                 onChange={async (e) => {
-                  const files = Array.from(e.target.files || []);
-                  if (!files.length) return;
-                  await uploadPurchasePhotos(
-                    projectId,
-                    item.id,
-                    files,
-                    user,
-                    rate,
-                    undefined,
-                    workspaceId,
-                  );
-                  await onChanged();
+                  await uploadDetailPhotoFiles(e.target.files || []);
                   e.target.value = "";
                 }}
               />
