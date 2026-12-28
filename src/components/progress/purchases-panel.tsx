@@ -179,14 +179,19 @@ function summarizeLocations(locations: string[]) {
   };
 }
 
+const PURCHASE_ROW_INTERACTIVE_SELECTOR =
+  "input, select, textarea, button, a, .site-purchase-more, .site-purchase-menu, .site-purchase-location-summary, .site-purchase-desc-summary, .site-purchase-location-popover, .site-purchase-desc-popover, [data-purchase-row-ignore]";
+
 /** Clicks on table controls must not open the product details modal. */
 function isPurchaseRowInteractiveTarget(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement)) return false;
-  return Boolean(
-    target.closest(
-      "input, select, textarea, .site-purchase-more, .site-purchase-menu, .site-purchase-location-summary, .site-purchase-desc-summary, [data-purchase-row-ignore]",
-    ),
-  );
+  const el =
+    target instanceof Element
+      ? target
+      : target instanceof Node
+        ? target.parentElement
+        : null;
+  if (!el) return false;
+  return Boolean(el.closest(PURCHASE_ROW_INTERACTIVE_SELECTOR));
 }
 
 function resolveCoverPhoto(item: PurchaseItem): PurchasePhoto | null {
@@ -777,7 +782,7 @@ export function PurchasesPanel({
                             rate,
                             purchaseWs,
                           );
-                          await reload();
+                          await reload(category, true);
                         }}
                         onDelete={async () => {
                           if (!purchaseActor) return;
@@ -800,7 +805,7 @@ export function PurchasesPanel({
                             }
                             updateDraft(() => structuredClone(store));
                           }
-                          await reload();
+                          await reload(category, true);
                         }}
                       />
                     ))}
@@ -987,7 +992,7 @@ export function PurchasesPanel({
             }
             setFormOpen(false);
             setEditing(null);
-            await reload();
+            await reload(category, true);
           }}
         />
       ) : null}
@@ -1004,7 +1009,7 @@ export function PurchasesPanel({
           onClose={() => setGallery(null)}
           onChanged={async () => {
             const openId = galleryItem.id;
-            const list = await reload();
+            const list = await reload(category, true);
             const next = list.find((p) => p.id === openId);
             if (next) setGallery(next);
           }}
@@ -1321,6 +1326,12 @@ function ActionMenu({
       if (anchorRef.current?.contains(t)) return;
       if (menuRef.current?.contains(t)) return;
       onClose();
+      function swallowNextClick(ev: MouseEvent) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        document.removeEventListener("click", swallowNextClick, true);
+      }
+      document.addEventListener("click", swallowNextClick, true);
     }
     function onKeyDown(e: globalThis.KeyboardEvent) {
       if (e.key === "Escape") onClose();
@@ -1589,7 +1600,12 @@ function PurchaseRow({
           ref={moreButtonRef}
           type="button"
           className="site-chip"
-          onClick={() => setMenuOpen((o) => !o)}
+          data-purchase-row-ignore
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            setMenuOpen((o) => !o);
+          }}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-label="More"
@@ -1604,7 +1620,8 @@ function PurchaseRow({
             {editable ? (
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   setMenuOpen(false);
                   onEdit();
                 }}
@@ -1615,7 +1632,8 @@ function PurchaseRow({
             {canManageAll ? (
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   setMenuOpen(false);
                   void onDuplicate();
                 }}
@@ -1626,7 +1644,8 @@ function PurchaseRow({
             {canManageAll ? (
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   setMenuOpen(false);
                   void onDelete();
                 }}
@@ -1636,7 +1655,8 @@ function PurchaseRow({
             ) : null}
             <button
               type="button"
-              onClick={() => {
+              onClick={(e) => {
+                e.stopPropagation();
                 setMenuOpen(false);
                 onGallery();
               }}
