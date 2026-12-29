@@ -55,6 +55,8 @@ import {
   removePurchasePhoto,
   purchaseCategoryShowsRmbColumns,
   resolvePurchaseCostBreakdown,
+  purchaseCategoryPublicSummary,
+  type PurchaseCategoryPublicSummary,
   summarizeCategory,
   updatePurchase,
   uploadPurchasePhotos,
@@ -79,6 +81,7 @@ import {
   setRememberedPurchasesCategory,
   type PurchasesListKey,
 } from "@/lib/cache/cached-data";
+import { PurchaseCategorySummaryContent } from "@/components/progress/purchase-category-summary";
 import { PurchasesExpenseSummary } from "@/components/progress/purchases-expense-summary";
 import { SiteSaveButton } from "@/components/ui/site-save-button";
 import { useInlineSaveFeedback } from "@/components/ui/inline-save-feedback";
@@ -366,14 +369,14 @@ export function PurchasesPanel({
   const activeProductCategory = isPurchaseProductCategory(category)
     ? category
     : null;
-  const [categoryTotals, setCategoryTotals] = useState<Partial<
-    Record<PurchaseCategory, number>
+  const [categoryPublicSummaries, setCategoryPublicSummaries] = useState<Partial<
+    Record<PurchaseCategory, PurchaseCategoryPublicSummary>
+  > | null>(null);
+  const [categoryAdminSummaries, setCategoryAdminSummaries] = useState<Partial<
+    Record<PurchaseCategory, ReturnType<typeof summarizeCategory>>
   > | null>(null);
   const [categoryTotalsLoading, setCategoryTotalsLoading] = useState(false);
   const [categoryTotalsError, setCategoryTotalsError] = useState("");
-  const [categoryProcurement, setCategoryProcurement] = useState<Partial<
-    Record<PurchaseCategory, ReturnType<typeof summarizeCategory>>
-  > | null>(null);
   const [items, setItems] = useState<PurchaseItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -465,20 +468,22 @@ export function PurchasesPanel({
         includePrivateCost,
         rmbToSgdRate: effectiveRate,
       });
-      const next: Partial<Record<PurchaseCategory, number>> = {};
-      const procurement: Partial<
+      const next: Partial<Record<PurchaseCategory, PurchaseCategoryPublicSummary>> =
+        {};
+      const adminNext: Partial<
         Record<PurchaseCategory, ReturnType<typeof summarizeCategory>>
       > = {};
       for (const cat of PURCHASE_PRODUCT_CATEGORIES) {
         const catItems = all.filter((p) => p.category === cat);
         const summary = summarizeCategory(catItems, effectiveRate);
-        next[cat] = summary.totalSGD;
-        if (includePrivateCost) procurement[cat] = summary;
+        next[cat] = purchaseCategoryPublicSummary(summary);
+        if (includePrivateCost) adminNext[cat] = summary;
       }
-      setCategoryTotals(next);
-      setCategoryProcurement(includePrivateCost ? procurement : null);
+      setCategoryPublicSummaries(next);
+      setCategoryAdminSummaries(includePrivateCost ? adminNext : null);
     } catch {
-      setCategoryTotals(null);
+      setCategoryPublicSummaries(null);
+      setCategoryAdminSummaries(null);
       setCategoryTotalsError("Could not load purchase category totals.");
     } finally {
       setCategoryTotalsLoading(false);
@@ -841,40 +846,19 @@ export function PurchasesPanel({
       </div>
 
       {activeProductCategory ? (
-        <div className="site-purchase-summary-simple">
-          <div className="site-purchase-summary-main">
-            <strong>{PURCHASE_CATEGORY_LABELS[activeProductCategory]}</strong>
-            <span>{summary.count} items</span>
-            {activeProductCategory &&
-            purchaseCategoryShowsRmbColumns(activeProductCategory) ? (
-              <span>Total RMB {formatPurchaseRmb(summary.totalRMB)}</span>
-            ) : null}
-            <span>Total SGD {formatPurchaseSgd(summary.totalSGD)}</span>
-            {showPrivateCost ? (
-              <>
-                {activeProductCategory &&
-                purchaseCategoryShowsRmbColumns(activeProductCategory) ? (
-                  <span>
-                    Total Cost RMB {formatPurchaseRmb(summary.totalCostRMB)}
-                  </span>
-                ) : null}
-                <span>
-                  Total Cost GST {formatPurchaseSgd(summary.totalGst)}
-                </span>
-                <span>
-                  Total Cost SGD {formatPurchaseSgd(summary.totalCostSGD)}
-                </span>
-              </>
-            ) : null}
-          </div>
-          {summaryRateGroup}
-        </div>
+        <PurchaseCategorySummaryContent
+          categoryLabel={PURCHASE_CATEGORY_LABELS[activeProductCategory]}
+          category={activeProductCategory}
+          summary={summary}
+          showPrivateCost={showPrivateCost}
+          showRate={activeProductCategory === "LIGHTING"}
+          rateGroup={summaryRateGroup}
+        />
       ) : (
         <div className="site-purchase-summary-simple">
           <div className="site-purchase-summary-main">
             <strong>{PURCHASES_NAV_LABELS.EXPENSE_SUMMARY}</strong>
           </div>
-          {summaryRateGroup}
         </div>
       )}
 
@@ -928,13 +912,14 @@ export function PurchasesPanel({
           projectId={project.id}
           workspaceId={purchaseWs}
           rate={effectiveRate}
-          categoryTotals={categoryTotals}
-          categoryProcurement={categoryProcurement}
+          categoryPublicSummaries={categoryPublicSummaries}
+          categoryAdminSummaries={
+            showPrivateCost && !clientMode ? categoryAdminSummaries : null
+          }
           totalsLoading={categoryTotalsLoading}
           totalsError={categoryTotalsError}
           actor={purchaseActor}
           clientMode={clientMode}
-          showPrivateCost={showPrivateCost}
         />
       ) : loading ? (
         <p className="site-3d-empty">Loading…</p>

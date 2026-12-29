@@ -31,6 +31,7 @@ import {
   roundMoney,
 } from "../money";
 import {
+  PURCHASE_EXPENSE_PRIVATE_ANCHOR_ID,
   purchasePrivateCostPath,
   purchasesPath,
   requireTenantId,
@@ -776,6 +777,7 @@ export async function listPurchases(
       items = docs.map((d) => mapPurchase(d.id, d.data(), rate));
     }
   }
+  items = items.filter((p) => p.id !== PURCHASE_EXPENSE_PRIVATE_ANCHOR_ID);
   if (options?.category) {
     items = items.filter((p) => p.category === options.category);
   }
@@ -1412,6 +1414,24 @@ export async function removePurchasePhoto(
   );
 }
 
+export type PurchaseCategoryPublicSummary = {
+  subTotalSgd: number;
+  gstSgd: number;
+  totalSgd: number;
+  totalRmb: number;
+};
+
+export function purchaseCategoryPublicSummary(
+  summary: ReturnType<typeof summarizeCategory>,
+): PurchaseCategoryPublicSummary {
+  return {
+    subTotalSgd: summary.publicSubTotalSGD,
+    gstSgd: summary.totalPublicGst,
+    totalSgd: summary.totalSGD,
+    totalRmb: summary.totalRMB,
+  };
+}
+
 export function summarizeCategory(
   items: PurchaseItem[],
   rmbToSgdRate = DEFAULT_RMB_TO_SGD_RATE,
@@ -1422,6 +1442,7 @@ export function summarizeCategory(
   let totalPrivateGst = 0;
   let totalCostSGD = 0;
   let totalPublicGst = 0;
+  let totalPublicSubTotal = 0;
   for (const item of active) {
     const costs = resolvePurchaseCostBreakdown(item, rmbToSgdRate);
     if (costs) {
@@ -1439,6 +1460,11 @@ export function summarizeCategory(
       gstEnabled: item.gstEnabled,
     });
     totalPublicGst += publicTotals.publicGstAmount ?? 0;
+    const lineSub =
+      publicTotals.currency === "SGD"
+        ? publicTotals.baseTotalSGD
+        : publicTotals.totalSGD;
+    totalPublicSubTotal += lineSub;
   }
   const totalSGD = roundMoney(
     active.reduce(
@@ -1463,6 +1489,7 @@ export function summarizeCategory(
     totalCostSgdBeforeGst: roundMoney(totalCostSgdBeforeGst),
     totalGst: roundMoney(totalPrivateGst),
     totalPublicGst: roundMoney(totalPublicGst),
+    publicSubTotalSGD: roundMoney(totalPublicSubTotal),
     totalCostSGD: roundMoney(totalCostSGD),
   };
 }

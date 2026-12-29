@@ -3395,6 +3395,115 @@ a.site-chip {
   font-size: 16px;
 }
 
+.site-purchase-summary-metric {
+  white-space: nowrap;
+}
+
+.site-purchase-summary-private-cost {
+  color: #2563eb;
+}
+
+.site-purchase-expense-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.site-purchase-expense-summary--client .site-purchase-expense-col-desc {
+  width: 40%;
+}
+
+.site-purchase-expense-summary--client .site-purchase-expense-col-money {
+  width: 20%;
+}
+
+.site-purchase-expense-summary--admin .site-purchase-expense-col-desc-admin {
+  width: 22%;
+}
+
+.site-purchase-expense-summary--admin .site-purchase-expense-col-money-admin {
+  width: 13%;
+}
+
+.site-purchase-expense-table th,
+.site-purchase-expense-table td {
+  vertical-align: middle;
+}
+
+.site-purchase-expense-table th:first-child,
+.site-purchase-expense-desc-cell {
+  text-align: left;
+}
+
+.site-purchase-expense-table th:nth-child(n + 2),
+.site-purchase-expense-money-cell {
+  text-align: center;
+}
+
+.site-purchase-expense-summary .site-purchase-expense-input {
+  border: 1px solid var(--site-border);
+  border-radius: 4px;
+  background: var(--site-surface);
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 8px;
+  color: var(--site-text);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  box-shadow: none;
+}
+
+.site-purchase-expense-summary .site-purchase-expense-input:focus {
+  outline: none;
+  border-color: var(--site-accent);
+}
+
+.site-purchase-expense-amount-input {
+  text-align: center;
+}
+
+.site-purchase-expense-private-input {
+  color: #2563eb;
+}
+
+.site-purchase-expense-name-input {
+  text-align: left;
+}
+
+.site-purchase-expense-gst-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 auto;
+}
+
+.site-purchase-expense-gst-checkbox {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.site-purchase-expense-gst-checkbox:disabled {
+  cursor: default;
+}
+
+.site-purchase-expense-input-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.site-purchase-expense-input-row .site-purchase-expense-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 /*
  * Purchases table columns use fixed pixel widths (table-layout: fixed).
  * width: max-content lets the table grow past the viewport; min-width: 100%

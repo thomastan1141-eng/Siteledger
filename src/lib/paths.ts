@@ -102,6 +102,9 @@ export const mediaPath = (projectId: string, companyId: string) =>
 export const purchasesPath = (projectId: string, companyId: string) =>
   `${projectPath(projectId, companyId)}/purchases`;
 
+/** Sentinel purchase id — expense private doc only; excluded from purchase lists. */
+export const PURCHASE_EXPENSE_PRIVATE_ANCHOR_ID = "_expense_summary_";
+
 /** Per-project manual expense summary (quotation/VO + custom lines). */
 export const purchaseExpenseSummaryPath = (
   projectId: string,
@@ -114,6 +117,14 @@ export const purchasePrivateCostPath = (
   purchaseId: string,
   companyId: string,
 ) => `${purchasesPath(projectId, companyId)}/${purchaseId}/private/cost`;
+
+/** Expense summary private fields — same rules as purchases/{id}/private/* */
+export const purchaseExpenseSummaryPrivatePath = (
+  projectId: string,
+  companyId: string,
+  anchorPurchaseId: string,
+) =>
+  `${purchasesPath(projectId, companyId)}/${anchorPurchaseId}/private/expense`;
 
 export const remindersPath = (companyId: string) =>
   `${companyRef(companyId)}/reminders`;
