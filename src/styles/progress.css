@@ -3396,180 +3396,168 @@ a.site-chip {
 }
 
 /*
- * Column widths are percentages of the table (table-layout: fixed) so the
- * table fills width: 100% of its container instead of forcing a fixed
- * 1400/1500px min-width. Each <col> also carries a small px min-width floor
- * so inputs/selects stay usable; if the container is narrower than the sum
- * of those floors (roughly the 1025-1279px desktop range), the table grows
- * past 100% and .purchase-table-scroll scrolls internally — the page itself
- * never does. The "is-lighting" variant adds the Specifications column; the
- * percentages below are the "is-lighting" (13-column) allocation, rescaled
- * for "is-simple" (12 columns, no Specifications).
+ * Purchases table columns use fixed pixel widths (table-layout: fixed).
+ * width: max-content lets the table grow past the viewport; min-width: 100%
+ * still fills narrower containers. .purchase-table-scroll scrolls internally.
  */
 .site-purchase-table-simple {
   table-layout: fixed;
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
+}
+
+.site-purchase-table-simple th,
+.site-purchase-table-simple td {
+  text-align: center;
+  vertical-align: middle;
+}
+
+.site-purchase-table-simple .site-purchase-item-name {
+  text-align: center;
+}
+
+.site-purchase-table-simple .site-purchase-desc-summary,
+.site-purchase-table-simple .site-purchase-desc-preview {
+  text-align: center;
+}
+
+.site-purchase-table-simple .site-purchase-location-summary,
+.site-purchase-table-simple .site-purchase-location-extra {
+  text-align: center;
+}
+
+.site-purchase-table-simple .site-purchase-spec-block {
+  text-align: center;
+}
+
+.site-purchase-table-simple .site-purchase-audit-cell {
+  vertical-align: middle;
+  text-align: center;
+}
+
+.site-purchase-table-simple .site-purchase-thumb {
+  margin-inline: auto;
+}
+
+.site-purchase-table-simple .site-purchase-qty,
+.site-purchase-table-simple .site-purchase-money-input,
+.site-purchase-table-simple .site-purchase-price,
+.site-purchase-table-simple .site-purchase-action-input,
+.site-purchase-table-simple .site-purchase-status-select {
+  text-align: center;
+  text-align-last: center;
+}
+
+.site-purchase-table-simple .site-purchase-inline {
+  text-align: center;
+  text-align-last: center;
+}
+
+.site-purchase-table-simple .site-purchase-action-wrap {
+  justify-items: center;
+  text-align: center;
+}
+
+.site-purchase-money-amount {
+  display: inline-block;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 .site-purchase-table-simple .col-photo {
-  width: 4%;
-  min-width: 52px;
-}
-
-.site-purchase-table-simple.is-lighting .col-item {
-  width: 9%;
-  min-width: 76px;
-}
-
-.site-purchase-table-simple.is-simple .col-item {
-  width: 10%;
-  min-width: 76px;
-}
-
-.site-purchase-table-simple.is-lighting .col-desc {
-  width: 7%;
-  min-width: 64px;
-}
-
-.site-purchase-table-simple.is-simple .col-desc {
-  width: 8%;
-  min-width: 64px;
-}
-
-.site-purchase-table-simple.is-lighting .col-location {
-  width: 7%;
+  width: 72px;
   min-width: 72px;
 }
 
-.site-purchase-table-simple.is-simple .col-location {
-  width: 8%;
-  min-width: 72px;
+.site-purchase-table-simple .col-item {
+  width: 160px;
+  min-width: 160px;
+}
+
+.site-purchase-table-simple .col-desc {
+  width: 132px;
+  min-width: 132px;
+}
+
+.site-purchase-table-simple .col-location {
+  width: 108px;
+  min-width: 108px;
 }
 
 .site-purchase-table-simple .col-specs {
-  width: 8%;
-  min-width: 76px;
+  width: 108px;
+  min-width: 108px;
 }
 
-.site-purchase-table-simple.is-lighting .col-by {
-  width: 7%;
+.site-purchase-table-simple .col-by {
+  width: 92px;
+  min-width: 92px;
+}
+
+.site-purchase-table-simple .col-qty {
+  width: 60px;
   min-width: 60px;
 }
 
-.site-purchase-table-simple.is-simple .col-by {
-  width: 8%;
-  min-width: 60px;
+.site-purchase-table-simple .col-unit {
+  width: 100px;
+  min-width: 100px;
 }
 
-.site-purchase-table-simple.is-lighting .col-qty {
-  width: 5%;
-  min-width: 52px;
+.site-purchase-table-simple .col-rmb,
+.site-purchase-table-simple .col-sgd {
+  width: 108px;
+  min-width: 108px;
 }
 
-.site-purchase-table-simple.is-simple .col-qty {
-  width: 6%;
-  min-width: 52px;
+.site-purchase-table-simple .col-cost {
+  width: 100px;
+  min-width: 100px;
 }
 
-.site-purchase-table-simple.is-lighting .col-unit {
-  width: 7%;
-  min-width: 60px;
-}
-
-.site-purchase-table-simple.is-simple .col-unit {
-  width: 8%;
-  min-width: 60px;
-}
-
-.site-purchase-table-simple.is-lighting .col-rmb,
-.site-purchase-table-simple.is-lighting .col-sgd {
-  width: 6%;
+.site-purchase-table-simple .col-gst {
+  width: 56px;
   min-width: 56px;
 }
 
-.site-purchase-table-simple.is-simple .col-rmb,
-.site-purchase-table-simple.is-simple .col-sgd {
-  width: 7%;
-  min-width: 56px;
+.site-purchase-table-simple .col-gst-amt-public,
+.site-purchase-table-simple .col-gst-amt-cost {
+  width: 104px;
+  min-width: 104px;
 }
 
-.site-purchase-table-simple.is-with-cost .col-cost,
-.site-purchase-table-simple.is-with-cost .col-total-cost,
-.site-purchase-table-simple.is-with-cost .col-total-cost-sgd {
-  width: 6%;
-  min-width: 56px;
+.site-purchase-table-simple .col-total-cost,
+.site-purchase-table-simple .col-total-cost-sgd {
+  width: 116px;
+  min-width: 116px;
 }
 
-.site-purchase-table-simple.is-with-cost.is-lighting .col-photo {
-  width: 3.5%;
-  min-width: 48px;
+.site-purchase-table-simple .col-status {
+  width: 112px;
+  min-width: 112px;
 }
 
-.site-purchase-table-simple.is-with-cost.is-lighting .col-desc,
-.site-purchase-table-simple.is-with-cost.is-simple .col-desc {
-  width: 6%;
-  min-width: 56px;
-}
-
-.site-purchase-table-simple.is-with-cost.is-lighting .col-location,
-.site-purchase-table-simple.is-with-cost.is-simple .col-location {
-  width: 6%;
-  min-width: 64px;
-}
-
-.site-purchase-table-simple.is-with-cost.is-lighting .col-by,
-.site-purchase-table-simple.is-with-cost.is-simple .col-by {
-  width: 6%;
-  min-width: 56px;
-}
-
-.site-purchase-table-simple.is-with-cost.is-lighting .col-rmb,
-.site-purchase-table-simple.is-with-cost.is-lighting .col-sgd,
-.site-purchase-table-simple.is-with-cost.is-simple .col-rmb,
-.site-purchase-table-simple.is-with-cost.is-simple .col-sgd {
-  width: 5.5%;
-  min-width: 52px;
-}
-
-.site-purchase-table-simple.is-lighting .col-status {
-  width: 8%;
-  min-width: 76px;
-}
-
-.site-purchase-table-simple.is-simple .col-status {
-  width: 9%;
-  min-width: 76px;
-}
-
-.site-purchase-table-simple.is-with-cost.is-lighting .col-status,
-.site-purchase-table-simple.is-with-cost.is-simple .col-status {
-  width: 7%;
-  min-width: 72px;
+.site-purchase-table-simple .col-created-by,
+.site-purchase-table-simple .col-updated-by {
+  width: 104px;
+  min-width: 104px;
 }
 
 .site-purchase-table-simple .col-action {
-  width: 3%;
-  min-width: 72px;
-}
-
-.site-purchase-table-simple.is-with-cost .col-action {
-  width: 2.5%;
-  min-width: 64px;
+  width: 108px;
+  min-width: 108px;
 }
 
 .site-purchase-table-simple .col-more {
-  width: 2.5%;
-  min-width: 32px;
-}
-
-.site-purchase-table-simple.is-with-cost .col-more {
-  width: 2%;
-  min-width: 28px;
+  width: 48px;
+  min-width: 48px;
 }
 
 .site-purchase-table-simple th:nth-child(2),
 .site-purchase-table-simple td:nth-child(2) {
-  min-width: 0;
+  width: 160px;
+  min-width: 160px;
 }
 
 .site-purchase-table-simple th:nth-child(3),
@@ -3647,11 +3635,12 @@ a.site-chip {
 }
 
 .site-purchase-item-name {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  word-break: break-word;
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  text-align: inherit;
+  font-weight: inherit;
 }
 
 .site-purchase-qty-cell {
@@ -3659,41 +3648,81 @@ a.site-chip {
 }
 
 .site-purchase-qty {
-  width: 100% !important;
-  min-width: 0 !important;
-  max-width: 64px !important;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
   box-sizing: border-box;
-  padding: 4px 6px !important;
-  text-align: right;
-  -moz-appearance: textfield;
-}
-
-.site-purchase-qty::-webkit-outer-spin-button,
-.site-purchase-qty::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
+  text-align: center;
 }
 
 .site-purchase-price {
-  width: 100% !important;
-  min-width: 0 !important;
-  max-width: 76px !important;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
   box-sizing: border-box;
-  text-align: right;
+  text-align: center;
 }
 
 .site-purchase-status-select {
-  width: 100% !important;
-  min-width: 0 !important;
-  max-width: 100px !important;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
   box-sizing: border-box;
+  cursor: pointer;
 }
 
 .site-purchase-action-input {
-  width: 100% !important;
-  min-width: 0 !important;
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
+}
+
+.site-purchase-amount-cell {
+  white-space: nowrap;
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+
+.site-purchase-audit-cell {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  vertical-align: middle;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--site-text-secondary);
+}
+
+.site-purchase-more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--site-text-secondary);
+  cursor: pointer;
+}
+
+.site-purchase-more-btn:hover {
+  background: var(--site-surface-soft);
+  color: var(--site-text);
+}
+
+.site-purchase-more-btn:focus-visible {
+  outline: 2px solid var(--site-accent);
+  outline-offset: 1px;
+}
+
+.site-purchase-table-simple td.site-purchase-more {
+  overflow: visible;
+  vertical-align: middle;
+  text-align: center;
 }
 
 .site-purchase-action-wrap {
@@ -4029,9 +4058,14 @@ a.site-chip {
 .site-purchase-table td {
   padding: 7px 8px;
   border-bottom: 1px solid var(--site-border);
+  overflow: hidden;
+}
+
+/* Expense summary table only — desktop purchase sheets use .site-purchase-table-simple */
+.site-purchase-table:not(.site-purchase-table-simple) th,
+.site-purchase-table:not(.site-purchase-table-simple) td {
   vertical-align: top;
   text-align: left;
-  overflow: hidden;
 }
 
 .site-purchase-table th {
@@ -4105,6 +4139,85 @@ a.site-chip {
   padding: 6px 8px;
   color: var(--site-text);
   box-sizing: border-box;
+}
+
+.site-purchase-table-simple .site-purchase-inline {
+  border: 1px solid transparent;
+  background: transparent;
+  box-shadow: none;
+  padding: 4px 6px;
+  border-radius: 6px;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease;
+}
+
+.site-purchase-table-simple .site-purchase-inline:hover {
+  background: var(--site-surface-soft);
+}
+
+.site-purchase-gst-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.site-purchase-gst-check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.site-purchase-gst-h,
+.site-purchase-gst-cell {
+  text-align: center;
+  vertical-align: middle;
+}
+
+.site-purchase-gst-check-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 1.75rem;
+}
+
+.site-purchase-gst-checkbox {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.site-purchase-gst-checkbox:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.site-purchase-gst-checkbox:focus {
+  outline: none;
+}
+
+.site-purchase-gst-checkbox:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.site-purchase-money-input {
+  width: 100%;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+}
+
+.site-purchase-table-simple .site-purchase-inline:focus {
+  outline: none;
+  border-color: var(--site-accent);
+  background: var(--site-surface);
 }
 
 .site-purchase-num {

@@ -2,6 +2,9 @@
 
 import type { PurchaseCurrency } from "./types";
 
+/** Singapore purchase GST on SGD amounts (unit price totals & private cost SGD). */
+export const PURCHASE_GST_RATE = 0.09;
+
 export function roundMoney(value: number, decimals = 2) {
   if (!Number.isFinite(value)) return 0;
   const factor = 10 ** decimals;
@@ -29,6 +32,7 @@ export function calcPurchaseTotals(input: {
   unitPriceRMB: number;
   unitPriceSGD: number;
   rmbToSgdRate: number;
+  gstEnabled?: boolean;
 }) {
   const currency: PurchaseCurrency = input.currency === "SGD" ? "SGD" : "RMB";
   const quantity = Math.max(0, roundMoney(input.quantity, 4));
@@ -36,7 +40,12 @@ export function calcPurchaseTotals(input: {
 
   if (currency === "SGD") {
     const unitPriceSGD = Math.max(0, roundMoney(input.unitPriceSGD));
-    const totalSGD = roundMoney(quantity * unitPriceSGD);
+    const baseTotalSGD = roundMoney(quantity * unitPriceSGD);
+    const gstOn = input.gstEnabled === true;
+    const publicGstAmount = gstOn
+      ? roundMoney(baseTotalSGD * PURCHASE_GST_RATE)
+      : 0;
+    const totalSGD = roundMoney(baseTotalSGD + publicGstAmount);
     return {
       currency,
       quantity,
@@ -44,6 +53,8 @@ export function calcPurchaseTotals(input: {
       unitPriceSGD,
       rmbToSgdRate,
       totalRMB: 0,
+      baseTotalSGD,
+      publicGstAmount,
       totalSGD,
     };
   }
@@ -71,6 +82,22 @@ export function formatRmb(value: number) {
 
 export function formatSgd(value: number) {
   return `S$${roundMoney(value).toLocaleString("en-SG", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+/** Purchases table — single `$` prefix, tight to digits. */
+export function formatPurchaseSgd(value: number) {
+  return `$${roundMoney(value).toLocaleString("en-SG", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+/** Purchases table — full-width ￥ prefix, tight to digits. */
+export function formatPurchaseRmb(value: number) {
+  return `￥${roundMoney(value).toLocaleString("en-SG", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;

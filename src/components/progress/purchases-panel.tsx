@@ -40,6 +40,8 @@ import {
   calcPurchaseTotals,
   emptyLightingSpecs,
   formatLightingSpecs,
+  formatPurchaseRmb,
+  formatPurchaseSgd,
   formatRmb,
   formatSgd,
   parseMoney,
@@ -51,13 +53,23 @@ import {
   deletePurchase,
   duplicatePurchase,
   removePurchasePhoto,
-  resolvePurchaseCostTotals,
+  purchaseCategoryShowsRmbColumns,
+  resolvePurchaseCostBreakdown,
   summarizeCategory,
   updatePurchase,
   uploadPurchasePhotos,
   type PurchaseActor,
   type PurchaseInput,
 } from "@/lib/services/purchases";
+import {
+  PurchaseAmountReadonly,
+  PurchaseInlineMoney,
+} from "@/components/progress/purchase-inline-money";
+import { isPurchaseRowInteractiveTarget } from "@/components/progress/purchase-row-interactive";
+import {
+  attachPurchaseRowGestureGuard,
+  shouldSuppressPurchaseRowClick,
+} from "@/components/progress/purchase-row-gesture";
 import {
   cachedListAllPurchases,
   cachedListPurchases,
@@ -229,6 +241,7 @@ function defaultForm(
     photos: [],
     coverImageUrl: "",
     unitCost: null,
+    gstEnabled: false,
   };
 }
 
@@ -254,19 +267,46 @@ function purchaseAuditLabel(name?: string, uid?: string) {
   return label || "—";
 }
 
-const PURCHASE_ROW_INTERACTIVE_SELECTOR =
-  "input, select, textarea, button, a, .site-purchase-more, .site-purchase-menu, .site-purchase-location-summary, .site-purchase-desc-summary, .site-purchase-location-popover, .site-purchase-desc-popover, [data-purchase-row-ignore]";
+/** Block arrow keys (no type=number spinners). */
+function purchaseNumericInputKeyDown(e: KeyboardEvent<HTMLInputElement>) {
+  if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+    e.preventDefault();
+  }
+}
 
-/** Clicks on table controls must not open the product details modal. */
-function isPurchaseRowInteractiveTarget(target: EventTarget | null) {
-  const el =
-    target instanceof Element
-      ? target
-      : target instanceof Node
-        ? target.parentElement
-        : null;
-  if (!el) return false;
-  return Boolean(el.closest(PURCHASE_ROW_INTERACTIVE_SELECTOR));
+function PurchaseGstCheckboxCell({
+  item,
+  editable,
+  onPatch,
+}: {
+  item: PurchaseItem;
+  editable: boolean;
+  onPatch: (patch: Partial<PurchaseInput>) => void;
+}) {
+  const isSgd = item.currency === "SGD";
+  const checked = isSgd && item.gstEnabled === true;
+  const disabled = !isSgd || !editable;
+  return (
+    <td className="site-purchase-gst-cell">
+      <span className="site-purchase-gst-check-wrap">
+        <input
+          type="checkbox"
+          className="site-purchase-gst-checkbox"
+          checked={checked}
+          disabled={disabled}
+          aria-label={
+            isSgd
+              ? `GST (9%) on ${item.itemName}`
+              : `GST does not apply to ${item.itemName}`
+          }
+          onChange={(e) => {
+            if (disabled) return;
+            onPatch({ gstEnabled: e.target.checked });
+          }}
+        />
+      </span>
+    </td>
+  );
 }
 
 function resolveCoverPhoto(item: PurchaseItem): PurchasePhoto | null {
@@ -331,6 +371,9 @@ export function PurchasesPanel({
   > | null>(null);
   const [categoryTotalsLoading, setCategoryTotalsLoading] = useState(false);
   const [categoryTotalsError, setCategoryTotalsError] = useState("");
+  const [categoryProcurement, setCategoryProcurement] = useState<Partial<
+    Record<PurchaseCategory, ReturnType<typeof summarizeCategory>>
+  > | null>(null);
   const [items, setItems] = useState<PurchaseItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -342,6 +385,7 @@ export function PurchasesPanel({
   const [deletingPurchaseId, setDeletingPurchaseId] = useState<string | null>(
     null,
   );
+  const purchaseTableScrollRef = useRef<HTMLDivElement>(null);
   const purchaseSaveFeedback = useInlineSaveFeedback();
   const [rateDraft, setRateDraft] = useState(
     String(project.purchaseSettings?.rmbToSgdRate ?? DEFAULT_RMB_TO_SGD_RATE),
@@ -412,19 +456,27 @@ export function PurchasesPanel({
     setCategoryTotalsLoading(true);
     setCategoryTotalsError("");
     try {
+      const includePrivateCost =
+        canManageAllPurchases && !clientMode;
       const all = await cachedListAllPurchases(profile.uid, {
         projectId: project.id,
         workspaceId: purchaseWs,
         clientOnly: clientMode,
-        includePrivateCost: false,
+        includePrivateCost,
         rmbToSgdRate: effectiveRate,
       });
       const next: Partial<Record<PurchaseCategory, number>> = {};
+      const procurement: Partial<
+        Record<PurchaseCategory, ReturnType<typeof summarizeCategory>>
+      > = {};
       for (const cat of PURCHASE_PRODUCT_CATEGORIES) {
         const catItems = all.filter((p) => p.category === cat);
-        next[cat] = summarizeCategory(catItems, effectiveRate).totalSGD;
+        const summary = summarizeCategory(catItems, effectiveRate);
+        next[cat] = summary.totalSGD;
+        if (includePrivateCost) procurement[cat] = summary;
       }
       setCategoryTotals(next);
+      setCategoryProcurement(includePrivateCost ? procurement : null);
     } catch {
       setCategoryTotals(null);
       setCategoryTotalsError("Could not load purchase category totals.");
@@ -432,6 +484,7 @@ export function PurchasesPanel({
       setCategoryTotalsLoading(false);
     }
   }, [
+    canManageAllPurchases,
     clientMode,
     effectiveRate,
     profile?.uid,
@@ -642,6 +695,12 @@ export function PurchasesPanel({
   );
   const showPrivateCost = canViewPrivatePurchaseCost(purchaseActor);
 
+  useEffect(() => {
+    const root = purchaseTableScrollRef.current;
+    if (!root) return;
+    return attachPurchaseRowGestureGuard(root);
+  }, [activeProductCategory, loading, filtered.length]);
+
   const galleryItem = useMemo(() => {
     if (!gallery) return null;
     return items.find((p) => p.id === gallery.id) ?? gallery;
@@ -708,6 +767,8 @@ export function PurchasesPanel({
           category: printCategory,
           project,
           items: filtered,
+          includePrivateCost: showPrivateCost,
+          rmbToSgdRate: effectiveRate,
         });
       } catch (err) {
         setError(
@@ -725,12 +786,13 @@ export function PurchasesPanel({
       {canEditRate ? (
         <input
           className="site-purchase-rate-input"
-          type="number"
-          min={0}
-          step="0.01"
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
           value={rateValue}
           onChange={(e) => onRateInputChange(e.target.value)}
           onKeyDown={(e) => {
+            purchaseNumericInputKeyDown(e);
             if (e.key === "Enter") {
               e.preventDefault();
               (e.target as HTMLInputElement).blur();
@@ -783,12 +845,25 @@ export function PurchasesPanel({
           <div className="site-purchase-summary-main">
             <strong>{PURCHASE_CATEGORY_LABELS[activeProductCategory]}</strong>
             <span>{summary.count} items</span>
-            <span>Total RMB {formatRmb(summary.totalRMB)}</span>
-            <span>Total SGD {formatSgd(summary.totalSGD)}</span>
+            {activeProductCategory &&
+            purchaseCategoryShowsRmbColumns(activeProductCategory) ? (
+              <span>Total RMB {formatPurchaseRmb(summary.totalRMB)}</span>
+            ) : null}
+            <span>Total SGD {formatPurchaseSgd(summary.totalSGD)}</span>
             {showPrivateCost ? (
               <>
-                <span>Total Cost RMB {formatRmb(summary.totalCostRMB)}</span>
-                <span>Total Cost SGD {formatSgd(summary.totalCostSGD)}</span>
+                {activeProductCategory &&
+                purchaseCategoryShowsRmbColumns(activeProductCategory) ? (
+                  <span>
+                    Total Cost RMB {formatPurchaseRmb(summary.totalCostRMB)}
+                  </span>
+                ) : null}
+                <span>
+                  Total Cost GST {formatPurchaseSgd(summary.totalGst)}
+                </span>
+                <span>
+                  Total Cost SGD {formatPurchaseSgd(summary.totalCostSGD)}
+                </span>
               </>
             ) : null}
           </div>
@@ -854,10 +929,12 @@ export function PurchasesPanel({
           workspaceId={purchaseWs}
           rate={effectiveRate}
           categoryTotals={categoryTotals}
+          categoryProcurement={categoryProcurement}
           totalsLoading={categoryTotalsLoading}
           totalsError={categoryTotalsError}
           actor={purchaseActor}
           clientMode={clientMode}
+          showPrivateCost={showPrivateCost}
         />
       ) : loading ? (
         <p className="site-3d-empty">Loading…</p>
@@ -870,7 +947,10 @@ export function PurchasesPanel({
         <>
           <div className="site-purchase-desktop">
             <div className="purchase-table-full-width">
-              <div className="purchase-table-scroll site-purchase-table-wrap">
+              <div
+                ref={purchaseTableScrollRef}
+                className="purchase-table-scroll site-purchase-table-wrap"
+              >
                 <table
                   className={[
                     "site-purchase-table",
@@ -894,12 +974,21 @@ export function PurchasesPanel({
                     <col className="col-by" />
                     <col className="col-qty" />
                     <col className="col-unit" />
-                    <col className="col-rmb" />
+                    <col className="col-gst" />
+                    {activeProductCategory &&
+                    purchaseCategoryShowsRmbColumns(activeProductCategory) ? (
+                      <col className="col-rmb" />
+                    ) : null}
+                    <col className="col-gst-amt-public" />
                     <col className="col-sgd" />
                     {showPrivateCost ? (
                       <>
                         <col className="col-cost" />
-                        <col className="col-total-cost" />
+                        {activeProductCategory &&
+                        purchaseCategoryShowsRmbColumns(activeProductCategory) ? (
+                          <col className="col-total-cost" />
+                        ) : null}
+                        <col className="col-gst-amt-cost" />
                         <col className="col-total-cost-sgd" />
                       </>
                     ) : null}
@@ -919,14 +1008,25 @@ export function PurchasesPanel({
                         <th>Specifications</th>
                       ) : null}
                       <th>Purchased by</th>
-                      <th>Quantity</th>
+                      <th className="site-purchase-qty-h">Qty</th>
                       <th>Unit Price</th>
-                      <th>Total RMB</th>
+                      <th className="site-purchase-gst-h">GST</th>
+                      {activeProductCategory &&
+                      purchaseCategoryShowsRmbColumns(activeProductCategory) ? (
+                        <th>Total RMB</th>
+                      ) : null}
+                      <th>GST Amount</th>
                       <th>Total SGD</th>
                       {showPrivateCost ? (
                         <>
                           <th>Cost</th>
-                          <th>Total Cost RMB</th>
+                          {activeProductCategory &&
+                          purchaseCategoryShowsRmbColumns(
+                            activeProductCategory,
+                          ) ? (
+                            <th>Total Cost RMB</th>
+                          ) : null}
+                          <th>GST Amount</th>
                           <th>Total Cost SGD</th>
                         </>
                       ) : null}
@@ -943,6 +1043,9 @@ export function PurchasesPanel({
                         key={item.id}
                         item={item}
                         showLightingSpecs={activeProductCategory === "LIGHTING"}
+                        showRmbColumns={purchaseCategoryShowsRmbColumns(
+                          activeProductCategory,
+                        )}
                         showPrivateCost={showPrivateCost}
                         canManageAll={canManageAllPurchases}
                         canEdit={canEditPurchases}
@@ -1013,13 +1116,23 @@ export function PurchasesPanel({
           </div>
 
           <div className="site-purchase-mobile">
-            {filtered.map((item) => (
+            {filtered.map((item) => {
+              const cardLive = calcPurchaseTotals({
+                currency: item.currency,
+                quantity: item.quantity,
+                unitPriceRMB: item.unitPriceRMB,
+                unitPriceSGD: item.unitPriceSGD,
+                rmbToSgdRate: rate,
+                gstEnabled: item.gstEnabled,
+              });
+              return (
               <article
                 key={item.id}
                 className="site-purchase-card"
                 role="button"
                 tabIndex={0}
                 onClick={(e) => {
+                  if (shouldSuppressPurchaseRowClick()) return;
                   if (isPurchaseRowInteractiveTarget(e.target)) return;
                   setGallery(item);
                 }}
@@ -1050,23 +1163,46 @@ export function PurchasesPanel({
                     · Qty {item.quantity}
                   </p>
                   <p>
-                    {item.currency === "SGD" ? "—" : formatRmb(item.totalRMB)}{" "}
-                    · {formatSgd(item.totalSGD)}
+                    {item.category === "LIGHTING" &&
+                    item.currency !== "SGD" ? (
+                      <>
+                        {formatPurchaseRmb(item.totalRMB)} ·{" "}
+                      </>
+                    ) : null}
+                    {formatPurchaseSgd(cardLive.totalSGD)}
                   </p>
                   {showPrivateCost ? (
                     <p>
                       {(() => {
-                        const costs = resolvePurchaseCostTotals(item, rate);
+                        const costs = resolvePurchaseCostBreakdown(item, rate);
+                        const showRmb = purchaseCategoryShowsRmbColumns(
+                          item.category,
+                        );
                         return (
                           <>
                             Cost{" "}
-                            {costs ? formatRmb(item.unitCost as number) : "—"}
+                            {costs
+                              ? formatPurchaseRmb(item.unitCost as number)
+                              : "—"}
                             {" · "}
-                            Total Cost RMB{" "}
-                            {costs ? formatRmb(costs.totalCostRmb) : "—"}
+                            Cost GST{" "}
+                            {costs && item.currency === "SGD"
+                              ? formatPurchaseSgd(costs.gstAmount)
+                              : "—"}
+                            {showRmb ? (
+                              <>
+                                {" · "}
+                                Total Cost RMB{" "}
+                                {costs
+                                  ? formatPurchaseRmb(costs.totalCostRmb)
+                                  : "—"}
+                              </>
+                            ) : null}
                             {" · "}
                             Total Cost SGD{" "}
-                            {costs ? formatSgd(costs.totalCostSgd) : "—"}
+                            {costs
+                              ? formatPurchaseSgd(costs.totalCostSgd)
+                              : "—"}
                           </>
                         );
                       })()}
@@ -1100,7 +1236,8 @@ export function PurchasesPanel({
                   ) : null}
                 </div>
               </article>
-            ))}
+            );
+            })}
           </div>
         </>
       )}
@@ -1573,6 +1710,7 @@ function ActionMenu({
 function PurchaseRow({
   item,
   showLightingSpecs,
+  showRmbColumns,
   showPrivateCost,
   canManageAll,
   canEdit,
@@ -1587,6 +1725,7 @@ function PurchaseRow({
 }: {
   item: PurchaseItem;
   showLightingSpecs: boolean;
+  showRmbColumns: boolean;
   showPrivateCost: boolean;
   /** Creator or EDITOR-preset colleague — delete, duplicate, private cost. */
   canManageAll: boolean;
@@ -1610,17 +1749,20 @@ function PurchaseRow({
     unitPriceRMB: item.unitPriceRMB,
     unitPriceSGD: item.unitPriceSGD,
     rmbToSgdRate: rate,
+    gstEnabled: item.gstEnabled,
   });
+  const publicGstAmount = live.publicGstAmount ?? 0;
   const lightingText = formatLightingSpecs(item.lightingSpecifications);
-  const costTotals = showPrivateCost
-    ? resolvePurchaseCostTotals(item, rate)
+  const costBreakdown = showPrivateCost
+    ? resolvePurchaseCostBreakdown(item, rate)
     : null;
-  const hasCost = costTotals != null;
+  const hasCost = costBreakdown != null;
 
   return (
     <tr
       className="site-purchase-row"
       onClick={(e) => {
+        if (shouldSuppressPurchaseRowClick()) return;
         if (isPurchaseRowInteractiveTarget(e.target)) return;
         onGallery();
       }}
@@ -1669,11 +1811,12 @@ function PurchaseRow({
         {editable ? (
           <input
             className="site-purchase-inline site-purchase-qty"
-            type="number"
-            min={0}
-            step={1}
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
             defaultValue={item.quantity}
             key={`qty-${item.id}-${item.quantity}`}
+            onKeyDown={purchaseNumericInputKeyDown}
             onBlur={(e) => {
               const quantity = parseMoney(e.target.value);
               if (quantity !== item.quantity) onPatch({ quantity });
@@ -1683,69 +1826,96 @@ function PurchaseRow({
           item.quantity
         )}
       </td>
-      <td>
-        {editable ? (
-          <input
-            className="site-purchase-inline site-purchase-price"
-            type="number"
-            min={0}
-            step="any"
-            defaultValue={isSgd ? item.unitPriceSGD : item.unitPriceRMB}
-            key={`price-${item.id}-${isSgd ? item.unitPriceSGD : item.unitPriceRMB}`}
-            onBlur={(e) => {
-              const value = parseMoney(e.target.value);
-              if (isSgd) {
-                if (value !== item.unitPriceSGD) {
-                  onPatch({ unitPriceSGD: value });
-                }
-              } else if (value !== item.unitPriceRMB) {
-                onPatch({ unitPriceRMB: value });
-              }
-            }}
-          />
-        ) : isSgd ? (
-          formatSgd(item.unitPriceSGD)
-        ) : (
-          formatRmb(item.unitPriceRMB)
-        )}
+      <td className="site-purchase-amount-cell site-purchase-unit-cell">
+        <PurchaseInlineMoney
+          currency={item.currency}
+          value={isSgd ? item.unitPriceSGD : item.unitPriceRMB}
+          editable={editable}
+          onKeyDown={purchaseNumericInputKeyDown}
+          onCommit={(next) => {
+            if (next == null) return;
+            if (isSgd) {
+              if (next !== item.unitPriceSGD) onPatch({ unitPriceSGD: next });
+            } else if (next !== item.unitPriceRMB) {
+              onPatch({ unitPriceRMB: next });
+            }
+          }}
+        />
       </td>
-      <td>{isSgd ? "—" : formatRmb(live.totalRMB)}</td>
-      <td>{formatSgd(live.totalSGD)}</td>
+      <PurchaseGstCheckboxCell
+        item={item}
+        editable={editable}
+        onPatch={onPatch}
+      />
+      {showRmbColumns ? (
+        <td className="site-purchase-amount-cell">
+          {isSgd ? (
+            "—"
+          ) : (
+            <PurchaseAmountReadonly
+              currency="RMB"
+              value={live.totalRMB}
+            />
+          )}
+        </td>
+      ) : null}
+      <td className="site-purchase-amount-cell">
+        <PurchaseAmountReadonly
+          currency="SGD"
+          value={isSgd ? publicGstAmount : 0}
+          forceSgd
+        />
+      </td>
+      <td className="site-purchase-amount-cell">
+        <PurchaseAmountReadonly currency="SGD" value={live.totalSGD} forceSgd />
+      </td>
       {showPrivateCost ? (
         <>
-          <td>
-            {editable ? (
-              <input
-                className="site-purchase-inline site-purchase-price"
-                type="number"
-                min={0}
-                step="any"
-                defaultValue={hasCost ? item.unitCost : ""}
-                key={`cost-${item.id}-${hasCost ? item.unitCost : "empty"}`}
-                placeholder="—"
-                onBlur={(e) => {
-                  const raw = e.target.value.trim();
-                  if (!raw) {
-                    if (hasCost) onPatch({ unitCost: null });
-                    return;
-                  }
-                  const value = parseMoney(raw);
-                  if (!hasCost || value !== item.unitCost) {
-                    onPatch({ unitCost: value });
-                  }
-                }}
+          <td className="site-purchase-amount-cell site-purchase-cost-cell">
+            <PurchaseInlineMoney
+              currency="RMB"
+              value={hasCost ? (item.unitCost as number) : null}
+              editable={editable}
+              allowEmpty
+              onKeyDown={purchaseNumericInputKeyDown}
+              onCommit={(next) => {
+                if (next == null) {
+                  if (hasCost) onPatch({ unitCost: null });
+                  return;
+                }
+                if (!hasCost || next !== item.unitCost) {
+                  onPatch({ unitCost: next });
+                }
+              }}
+            />
+          </td>
+          {showRmbColumns ? (
+            <td className="site-purchase-amount-cell">
+              {costBreakdown ? (
+                <PurchaseAmountReadonly
+                  currency="RMB"
+                  value={costBreakdown.totalCostRmb}
+                />
+              ) : null}
+            </td>
+          ) : null}
+          <td className="site-purchase-amount-cell">
+            {costBreakdown ? (
+              <PurchaseAmountReadonly
+                currency="SGD"
+                value={isSgd ? costBreakdown.gstAmount : 0}
+                forceSgd
               />
-            ) : hasCost ? (
-              formatRmb(item.unitCost as number)
-            ) : (
-              "—"
-            )}
+            ) : null}
           </td>
-          <td>
-            {costTotals ? formatRmb(costTotals.totalCostRmb) : "—"}
-          </td>
-          <td>
-            {costTotals ? formatSgd(costTotals.totalCostSgd) : "—"}
+          <td className="site-purchase-amount-cell">
+            {costBreakdown ? (
+              <PurchaseAmountReadonly
+                currency="SGD"
+                value={costBreakdown.totalCostSgd}
+                forceSgd
+              />
+            ) : null}
           </td>
         </>
       ) : null}
@@ -1773,8 +1943,10 @@ function PurchaseRow({
           </span>
         )}
       </td>
-      <td>{purchaseAuditLabel(item.createdByName, item.createdBy)}</td>
-      <td>
+      <td className="site-purchase-audit-cell">
+        {purchaseAuditLabel(item.createdByName, item.createdBy)}
+      </td>
+      <td className="site-purchase-audit-cell">
         {item.updatedBy
           ? purchaseAuditLabel(item.updatedByName, item.updatedBy)
           : "—"}
@@ -1808,7 +1980,7 @@ function PurchaseRow({
         <button
           ref={moreButtonRef}
           type="button"
-          className="site-chip"
+          className="site-purchase-more-btn"
           data-purchase-row-ignore
           onPointerDown={(e) => e.stopPropagation()}
           onClick={(e) => {
@@ -2245,6 +2417,7 @@ function PurchaseFormSheet({
             initial.unitCost != null && Number.isFinite(initial.unitCost)
               ? initial.unitCost
               : null,
+          gstEnabled: initial.gstEnabled === true,
         }
       : defaultForm(category, clientMode),
   );
@@ -2261,13 +2434,19 @@ function PurchaseFormSheet({
     unitPriceRMB: form.unitPriceRMB ?? 0,
     unitPriceSGD: form.unitPriceSGD ?? 0,
     rmbToSgdRate: rate,
+    gstEnabled: form.gstEnabled,
   });
   const isLighting = category === "LIGHTING";
   const isSgd = form.currency === "SGD";
   const formCostTotals =
     form.unitCost != null && Number.isFinite(form.unitCost)
-      ? resolvePurchaseCostTotals(
-          { quantity: quantityForCalc, unitCost: form.unitCost },
+      ? resolvePurchaseCostBreakdown(
+          {
+            quantity: quantityForCalc,
+            unitCost: form.unitCost,
+            currency: form.currency,
+            gstEnabled: form.gstEnabled,
+          },
           rate,
         )
       : null;
@@ -2564,10 +2743,11 @@ function PurchaseFormSheet({
             </SiteField>
             <SiteField label="Quantity">
               <SiteInput
-                type="number"
-                min={0}
-                step={1}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
                 value={form.quantity ?? ""}
+                onKeyDown={purchaseNumericInputKeyDown}
                 onChange={(e) =>
                   setForm((s) => ({
                     ...s,
@@ -2579,12 +2759,14 @@ function PurchaseFormSheet({
             <SiteField label="Currency">
               <SiteSelect
                 value={form.currency}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const next = e.target.value as PurchaseCurrency;
                   setForm((s) => ({
                     ...s,
-                    currency: e.target.value as PurchaseCurrency,
-                  }))
-                }
+                    currency: next,
+                    gstEnabled: next === "SGD" ? false : false,
+                  }));
+                }}
               >
                 <option value="RMB">{PURCHASE_CURRENCY_LABELS.RMB}</option>
                 <option value="SGD">{PURCHASE_CURRENCY_LABELS.SGD}</option>
@@ -2593,10 +2775,11 @@ function PurchaseFormSheet({
             {isSgd ? (
               <SiteField label="Unit price SGD">
                 <SiteInput
-                  type="number"
-                  min={0}
-                  step="any"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
                   value={form.unitPriceSGD ?? ""}
+                  onKeyDown={purchaseNumericInputKeyDown}
                   onChange={(e) =>
                     setForm((s) => ({
                       ...s,
@@ -2608,10 +2791,11 @@ function PurchaseFormSheet({
             ) : (
               <SiteField label="Unit price RMB">
                 <SiteInput
-                  type="number"
-                  min={0}
-                  step="any"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
                   value={form.unitPriceRMB ?? ""}
+                  onKeyDown={purchaseNumericInputKeyDown}
                   onChange={(e) =>
                     setForm((s) => ({
                       ...s,
@@ -2624,10 +2808,11 @@ function PurchaseFormSheet({
             {showPrivateCost ? (
               <SiteField label="Cost">
                 <SiteInput
-                  type="number"
-                  min={0}
-                  step="any"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
                   value={form.unitCost ?? ""}
+                  onKeyDown={purchaseNumericInputKeyDown}
                   onChange={(e) => {
                     setForm((s) => ({
                       ...s,
@@ -2637,11 +2822,38 @@ function PurchaseFormSheet({
                 />
               </SiteField>
             ) : null}
+            {isSgd ? (
+              <SiteField label="GST (9%)">
+                <label className="site-purchase-gst-check">
+                  <input
+                    type="checkbox"
+                    className="site-purchase-gst-checkbox"
+                    checked={form.gstEnabled === true}
+                    onChange={(e) =>
+                      setForm((s) => ({
+                        ...s,
+                        gstEnabled: e.target.checked,
+                      }))
+                    }
+                  />
+                  <span>GST (9%)</span>
+                </label>
+              </SiteField>
+            ) : null}
           </div>
           <p className="site-purchase-calc">
             {isSgd ? (
               <>
                 Total SGD: <strong>{formatSgd(totals.totalSGD)}</strong>
+                {form.gstEnabled ? (
+                  <>
+                    {" · "}
+                    GST:{" "}
+                    <strong>
+                      {formatSgd(totals.publicGstAmount ?? 0)}
+                    </strong>
+                  </>
+                ) : null}
                 {" · "}
                 Total RMB: <strong>—</strong>
               </>
@@ -2660,13 +2872,23 @@ function PurchaseFormSheet({
             )}
             {showPrivateCost ? (
               <>
-                {" · "}
-                Total Cost RMB:{" "}
-                <strong>
-                  {formCostTotals
-                    ? formatRmb(formCostTotals.totalCostRmb)
-                    : "—"}
-                </strong>
+                {isLighting ? (
+                  <>
+                    {" · "}
+                    Total Cost RMB:{" "}
+                    <strong>
+                      {formCostTotals
+                        ? formatRmb(formCostTotals.totalCostRmb)
+                        : "—"}
+                    </strong>
+                  </>
+                ) : null}
+                {isSgd && formCostTotals ? (
+                  <>
+                    {" · "}
+                    GST: <strong>{formatSgd(formCostTotals.gstAmount)}</strong>
+                  </>
+                ) : null}
                 {" · "}
                 Total Cost SGD:{" "}
                 <strong>
@@ -2761,10 +2983,12 @@ function PurchaseGallery({
     unitPriceRMB: item.unitPriceRMB,
     unitPriceSGD: item.unitPriceSGD,
     rmbToSgdRate: rate,
+    gstEnabled: item.gstEnabled,
   });
-  const costTotals = showPrivateCost
-    ? resolvePurchaseCostTotals(item, rate)
+  const costBreakdown = showPrivateCost
+    ? resolvePurchaseCostBreakdown(item, rate)
     : null;
+  const showRmbCost = purchaseCategoryShowsRmbColumns(item.category);
   const specs = item.lightingSpecifications;
   const locationText = item.locations.length
     ? item.locations.join(" / ")
@@ -3074,22 +3298,35 @@ function PurchaseGallery({
                 showPrivateCost ? "is-with-cost" : "",
               ].join(" ")}
             >
-              <PurchaseDetailField label="Total RMB">
-                {isSgd ? "—" : formatRmb(live.totalRMB)}
-              </PurchaseDetailField>
+              {showRmbCost ? (
+                <PurchaseDetailField label="Total RMB">
+                  {isSgd ? "—" : formatRmb(live.totalRMB)}
+                </PurchaseDetailField>
+              ) : null}
               <PurchaseDetailField label="Total SGD">
                 {formatSgd(live.totalSGD)}
               </PurchaseDetailField>
               {showPrivateCost ? (
                 <>
                   <PurchaseDetailField label="Unit cost">
-                    {costTotals ? formatRmb(item.unitCost as number) : "—"}
+                    {costBreakdown ? formatRmb(item.unitCost as number) : "—"}
                   </PurchaseDetailField>
-                  <PurchaseDetailField label="Total cost RMB">
-                    {costTotals ? formatRmb(costTotals.totalCostRmb) : "—"}
+                  <PurchaseDetailField label="GST">
+                    {!costBreakdown || !isSgd
+                      ? "—"
+                      : formatSgd(costBreakdown.gstAmount)}
                   </PurchaseDetailField>
+                  {showRmbCost ? (
+                    <PurchaseDetailField label="Total cost RMB">
+                      {costBreakdown
+                        ? formatRmb(costBreakdown.totalCostRmb)
+                        : "—"}
+                    </PurchaseDetailField>
+                  ) : null}
                   <PurchaseDetailField label="Total cost SGD">
-                    {costTotals ? formatSgd(costTotals.totalCostSgd) : "—"}
+                    {costBreakdown
+                      ? formatSgd(costBreakdown.totalCostSgd)
+                      : "—"}
                   </PurchaseDetailField>
                 </>
               ) : null}

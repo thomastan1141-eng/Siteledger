@@ -623,6 +623,11 @@ export interface PurchaseItem {
   unitCost?: number;
   /** Private totalCost RMB = quantity × unitCost. SGD is derived via rate. */
   totalCost?: number;
+  /**
+   * Public GST flag (9% on SGD unit-price total). Stored on the purchase document.
+   * Missing on legacy rows means false until saved.
+   */
+  gstEnabled?: boolean;
 }
 
 export const PURCHASE_CATEGORY_LABELS: Record<PurchaseCategory, string> = {

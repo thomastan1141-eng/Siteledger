@@ -25,7 +25,11 @@ import {
   compressImageFile,
   createImageThumbnail,
 } from "../image-compress";
-import { calcPurchaseTotals, roundMoney } from "../money";
+import {
+  calcPurchaseTotals,
+  PURCHASE_GST_RATE,
+  roundMoney,
+} from "../money";
 import {
   purchasePrivateCostPath,
   purchasesPath,
@@ -97,6 +101,8 @@ export type PurchaseInput = {
    * `null` clears an existing private cost; omit to leave unchanged on update.
    */
   unitCost?: number | null;
+  /** SGD items only; stored in private/cost with unitCost. */
+  gstEnabled?: boolean;
 };
 
 export type PurchasePrivateCost = {
@@ -104,9 +110,17 @@ export type PurchasePrivateCost = {
   unitCost: number;
   /** totalCost RMB = quantity × unitCost (stored for convenience). */
   totalCost: number;
+  /** @deprecated Legacy only — GST state lives on public purchase doc. */
+  gstEnabled?: boolean;
   updatedAt: string;
   updatedBy: string;
 };
+
+export { PURCHASE_GST_RATE };
+
+export function purchaseCategoryShowsRmbColumns(category: PurchaseCategory) {
+  return category === "LIGHTING";
+}
 
 /** totalCost RMB = quantity × unitCost (RMB). */
 export function calcPurchaseTotalCost(quantity: number, unitCost: number) {
@@ -134,6 +148,42 @@ export function resolvePurchaseCostTotals(
     totalCostRmb,
     totalCostSgd: calcPurchaseTotalCostSgd(totalCostRmb, rmbToSgdRate),
   };
+}
+
+export type PurchaseCostBreakdown = {
+  totalCostRmb: number;
+  baseCostSgd: number;
+  gstAmount: number;
+  totalCostSgd: number;
+};
+
+/** Private procurement cost incl. optional 9% GST for SGD-currency items only. */
+export function resolvePurchaseCostBreakdown(
+  item: Pick<
+    PurchaseItem,
+    "quantity" | "unitCost" | "currency" | "gstEnabled"
+  >,
+  rmbToSgdRate: number,
+): PurchaseCostBreakdown | null {
+  const base = resolvePurchaseCostTotals(item, rmbToSgdRate);
+  if (!base) return null;
+  const gstOn =
+    item.currency === "SGD" && item.gstEnabled === true;
+  const gstAmount = gstOn
+    ? roundMoney(base.totalCostSgd * PURCHASE_GST_RATE)
+    : 0;
+  return {
+    totalCostRmb: base.totalCostRmb,
+    baseCostSgd: base.totalCostSgd,
+    gstAmount,
+    totalCostSgd: roundMoney(base.totalCostSgd + gstAmount),
+  };
+}
+
+export function resolvePublicGstEnabled(
+  item: Pick<PurchaseItem, "currency" | "gstEnabled">,
+): boolean {
+  return item.currency === "SGD" && item.gstEnabled === true;
 }
 
 /** Private cost is visible/editable only to creator/EDITOR (canManageAll). */
@@ -252,6 +302,7 @@ function mapPrivateCostData(
     totalCost: Number.isFinite(totalCost)
       ? roundMoney(Math.max(0, totalCost))
       : calcPurchaseTotalCost(0, unitCost),
+    gstEnabled: data.gstEnabled === true,
     updatedAt: serializePurchaseTimestamp(data.updatedAt) || nowIso(),
     updatedBy: String(data.updatedBy || ""),
   };
@@ -350,6 +401,43 @@ function mergePrivateCost(
     unitCost: cost.unitCost,
     totalCost: cost.totalCost,
   };
+}
+
+async function promoteLegacyPrivateGstToPublic(
+  projectId: string,
+  purchaseId: string,
+  ws: string,
+  rawPublic: Record<string, unknown>,
+  item: PurchaseItem,
+  privateCost: PurchasePrivateCost | null,
+  rmbToSgdRate: number,
+): Promise<PurchaseItem> {
+  if (item.currency !== "SGD") return item;
+  if (Object.prototype.hasOwnProperty.call(rawPublic, "gstEnabled")) {
+    return item;
+  }
+  if (!privateCost?.gstEnabled) return item;
+  const totals = calcPurchaseTotals({
+    currency: item.currency,
+    quantity: item.quantity,
+    unitPriceRMB: item.unitPriceRMB,
+    unitPriceSGD: item.unitPriceSGD,
+    rmbToSgdRate,
+    gstEnabled: true,
+  });
+  if (AUTH_BYPASS) {
+    demoPurchases = demoPurchases.map((p) =>
+      p.id === purchaseId
+        ? { ...p, gstEnabled: true, totalSGD: totals.totalSGD }
+        : p,
+    );
+    return { ...item, gstEnabled: true, totalSGD: totals.totalSGD };
+  }
+  await updateDoc(doc(getFirebaseDb(), purchasesPath(projectId, ws), purchaseId), {
+    gstEnabled: true,
+    totalSGD: totals.totalSGD,
+  });
+  return { ...item, gstEnabled: true, totalSGD: totals.totalSGD };
 }
 
 /** Normalize Firestore Timestamp / ISO string for ordering & display. */
@@ -514,12 +602,14 @@ export function mapPurchase(
   const quantity = Number(data.quantity) || 0;
   const unitPriceRMB = Number(data.unitPriceRMB ?? data.unitPrice ?? 0);
   const unitPriceSGD = Number(data.unitPriceSGD ?? 0);
+  const gstEnabled = currency === "SGD" && data.gstEnabled === true;
   const totals = calcPurchaseTotals({
     currency,
     quantity,
     unitPriceRMB,
     unitPriceSGD,
     rmbToSgdRate,
+    gstEnabled,
   });
 
   return {
@@ -541,6 +631,7 @@ export function mapPurchase(
     unitPriceSGD: totals.unitPriceSGD,
     totalRMB: totals.totalRMB,
     totalSGD: totals.totalSGD,
+    gstEnabled,
     purchaseStatus: normalizeStatus(data.purchaseStatus),
     action: String(data.action || ""),
     createdBy: String(data.createdBy || ""),
@@ -661,7 +752,29 @@ export async function listPurchases(
     // (creator/EDITOR). clientOnly is kept for call-site compatibility and
     // does not filter purchaseResponsibility.
     const snap = await getDocs(query(purchasesRef, orderBy("createdAt", "asc")));
-    items = snap.docs.map((d) => mapPurchase(d.id, d.data(), rate));
+    const docs = snap.docs;
+    if (options?.includePrivateCost) {
+      items = await Promise.all(
+        docs.map(async (d) => {
+          const raw = d.data() as Record<string, unknown>;
+          let item = mapPurchase(d.id, raw, rate);
+          const cost = await readPrivateCost(projectId, d.id, ws);
+          item = mergePrivateCost(item, cost);
+          item = await promoteLegacyPrivateGstToPublic(
+            projectId,
+            d.id,
+            ws,
+            raw,
+            item,
+            cost,
+            rate,
+          );
+          return item;
+        }),
+      );
+    } else {
+      items = docs.map((d) => mapPurchase(d.id, d.data(), rate));
+    }
   }
   if (options?.category) {
     items = items.filter((p) => p.category === options.category);
@@ -670,11 +783,22 @@ export async function listPurchases(
   // also stabilizes legacy rows that share / lack createdAt via id tie-break.
   items = sortPurchasesOldestFirst(items);
 
-  if (options?.includePrivateCost) {
+  if (options?.includePrivateCost && AUTH_BYPASS) {
     items = await Promise.all(
-      items.map(async (item) =>
-        mergePrivateCost(item, await readPrivateCost(projectId, item.id, ws)),
-      ),
+      items.map(async (item) => {
+        const cost = await readPrivateCost(projectId, item.id, ws);
+        let merged = mergePrivateCost(item, cost);
+        merged = await promoteLegacyPrivateGstToPublic(
+          projectId,
+          item.id,
+          ws,
+          item as unknown as Record<string, unknown>,
+          merged,
+          cost,
+          rate,
+        );
+        return merged;
+      }),
     );
   }
 
@@ -693,12 +817,15 @@ export async function createPurchase(
   }
 
   const ws = purchaseWorkspace(workspaceId);
+  const gstEnabled =
+    input.currency === "SGD" && input.gstEnabled === true;
   const totals = calcPurchaseTotals({
     currency: input.currency,
     quantity: input.quantity,
     unitPriceRMB: input.unitPriceRMB,
     unitPriceSGD: input.unitPriceSGD,
     rmbToSgdRate,
+    gstEnabled,
   });
   const now = nowIso();
   const photos = input.photos || [];
@@ -719,6 +846,7 @@ export async function createPurchase(
     unitPriceSGD: totals.unitPriceSGD,
     totalRMB: totals.totalRMB,
     totalSGD: totals.totalSGD,
+    gstEnabled,
     purchaseStatus: input.purchaseStatus,
     action: input.action?.trim() || "",
     createdBy: actor.uid,
@@ -759,7 +887,7 @@ export async function createPurchase(
         totals.quantity,
         actor.uid,
       );
-      return { ...item, unitCost: cost.unitCost, totalCost: cost.totalCost };
+      return mergePrivateCost(item, cost);
     }
     return item;
   }
@@ -786,7 +914,7 @@ export async function createPurchase(
       totals.quantity,
       actor.uid,
     );
-    return { ...created, unitCost: cost.unitCost, totalCost: cost.totalCost };
+    return mergePrivateCost(created, cost);
   }
   return created;
 }
@@ -813,12 +941,20 @@ export async function updatePurchase(
   const quantity = patch.quantity ?? existing.quantity;
   const unitPriceRMB = patch.unitPriceRMB ?? existing.unitPriceRMB;
   const unitPriceSGD = patch.unitPriceSGD ?? existing.unitPriceSGD;
+  const gstInPatch = Object.prototype.hasOwnProperty.call(patch, "gstEnabled");
+  const gstEnabled =
+    currency === "RMB"
+      ? false
+      : gstInPatch
+        ? patch.gstEnabled === true
+        : existing.gstEnabled === true;
   const totals = calcPurchaseTotals({
     currency,
     quantity,
     unitPriceRMB,
     unitPriceSGD,
     rmbToSgdRate,
+    gstEnabled,
   });
   const photos = patch.photos ?? existing.photos;
   const category = patch.category ?? existing.category;
@@ -844,6 +980,7 @@ export async function updatePurchase(
     unitPriceSGD: totals.unitPriceSGD,
     totalRMB: totals.totalRMB,
     totalSGD: totals.totalSGD,
+    gstEnabled,
     purchaseStatus: patch.purchaseStatus ?? existing.purchaseStatus,
     action: (patch.action ?? existing.action ?? "").trim(),
     // Lighting-only. Omit for Kitchen / Bathroom — never write undefined.
@@ -894,6 +1031,17 @@ export async function updatePurchase(
       ? existingCost != null
       : existingCost?.unitCost !== nextCostValue);
 
+  const currencyChanged =
+    patch.currency !== undefined && patch.currency !== existing.currency;
+
+  const costInPatch = Object.prototype.hasOwnProperty.call(patch, "unitCost");
+  const privateCostNeedsWrite =
+    actor.canManageAll &&
+    !actor.isClient &&
+    (costInPatch ||
+      (existingCost != null &&
+        (patch.quantity !== undefined || currencyChanged)));
+
   if (!publicChanged && !costChanged) {
     return mergePrivateCost(
       { ...existing, id: purchaseId },
@@ -912,46 +1060,53 @@ export async function updatePurchase(
 
   const writePayload = { ...payload, ...auditPatch };
 
-  if (AUTH_BYPASS) {
-    demoPurchases = demoPurchases.map((p) =>
-      p.id === purchaseId ? { ...p, ...writePayload } : p,
-    );
-  } else {
-    await updateDoc(doc(getFirebaseDb(), purchasesPath(projectId, ws), purchaseId), {
-      ...writePayload,
-      ...(auditPatch.updatedAt ? { updatedAt: serverTimestamp() } : {}),
-    });
+  if (publicChanged) {
+    if (AUTH_BYPASS) {
+      demoPurchases = demoPurchases.map((p) =>
+        p.id === purchaseId ? { ...p, ...writePayload } : p,
+      );
+    } else {
+      await updateDoc(doc(getFirebaseDb(), purchasesPath(projectId, ws), purchaseId), {
+        ...writePayload,
+        ...(auditPatch.updatedAt ? { updatedAt: serverTimestamp() } : {}),
+      });
+    }
   }
-  const costInPatch = Object.prototype.hasOwnProperty.call(patch, "unitCost");
+
   let mergedCost: PurchasePrivateCost | null = existingCost;
 
-  if (costInPatch && actor.canManageAll && !actor.isClient) {
-    if (patch.unitCost == null || !Number.isFinite(Number(patch.unitCost))) {
-      await deletePrivateCost(projectId, purchaseId, ws);
-      mergedCost = null;
-    } else {
+  if (privateCostNeedsWrite) {
+    if (costInPatch) {
+      if (
+        patch.unitCost == null ||
+        !Number.isFinite(Number(patch.unitCost))
+      ) {
+        await deletePrivateCost(projectId, purchaseId, ws);
+        mergedCost = null;
+      } else {
+        mergedCost = await writePrivateCost(
+          projectId,
+          purchaseId,
+          ws,
+          Number(patch.unitCost),
+          totals.quantity,
+          actor.uid,
+        );
+      }
+    } else if (existingCost) {
       mergedCost = await writePrivateCost(
         projectId,
         purchaseId,
         ws,
-        Number(patch.unitCost),
+        existingCost.unitCost,
         totals.quantity,
         actor.uid,
       );
     }
-  } else if (existingCost && patch.quantity !== undefined) {
-    mergedCost = await writePrivateCost(
-      projectId,
-      purchaseId,
-      ws,
-      existingCost.unitCost,
-      totals.quantity,
-      actor.uid,
-    );
   }
 
   return mergePrivateCost(
-    { ...existing, ...writePayload, id: purchaseId },
+    { ...existing, ...(publicChanged ? writePayload : {}), id: purchaseId },
     mergedCost,
   );
 }
@@ -1076,6 +1231,7 @@ export async function duplicatePurchase(
         existing.unitCost != null && Number.isFinite(existing.unitCost)
           ? existing.unitCost
           : null,
+      gstEnabled: existing.gstEnabled,
     },
     actor,
     rmbToSgdRate,
@@ -1262,18 +1418,51 @@ export function summarizeCategory(
 ) {
   const active = items.filter((i) => i.purchaseStatus !== "CANCELLED");
   let totalCostRMB = 0;
+  let totalCostSgdBeforeGst = 0;
+  let totalPrivateGst = 0;
   let totalCostSGD = 0;
+  let totalPublicGst = 0;
   for (const item of active) {
-    const costs = resolvePurchaseCostTotals(item, rmbToSgdRate);
-    if (!costs) continue;
-    totalCostRMB += costs.totalCostRmb;
-    totalCostSGD += costs.totalCostSgd;
+    const costs = resolvePurchaseCostBreakdown(item, rmbToSgdRate);
+    if (costs) {
+      totalCostRMB += costs.totalCostRmb;
+      totalCostSgdBeforeGst += costs.baseCostSgd;
+      totalPrivateGst += costs.gstAmount;
+      totalCostSGD += costs.totalCostSgd;
+    }
+    const publicTotals = calcPurchaseTotals({
+      currency: item.currency,
+      quantity: item.quantity,
+      unitPriceRMB: item.unitPriceRMB,
+      unitPriceSGD: item.unitPriceSGD,
+      rmbToSgdRate,
+      gstEnabled: item.gstEnabled,
+    });
+    totalPublicGst += publicTotals.publicGstAmount ?? 0;
   }
+  const totalSGD = roundMoney(
+    active.reduce(
+      (s, i) =>
+        s +
+        calcPurchaseTotals({
+          currency: i.currency,
+          quantity: i.quantity,
+          unitPriceRMB: i.unitPriceRMB,
+          unitPriceSGD: i.unitPriceSGD,
+          rmbToSgdRate,
+          gstEnabled: i.gstEnabled,
+        }).totalSGD,
+      0,
+    ),
+  );
   return {
     count: items.length,
     totalRMB: roundMoney(active.reduce((s, i) => s + i.totalRMB, 0)),
-    totalSGD: roundMoney(active.reduce((s, i) => s + i.totalSGD, 0)),
+    totalSGD,
     totalCostRMB: roundMoney(totalCostRMB),
+    totalCostSgdBeforeGst: roundMoney(totalCostSgdBeforeGst),
+    totalGst: roundMoney(totalPrivateGst),
+    totalPublicGst: roundMoney(totalPublicGst),
     totalCostSGD: roundMoney(totalCostSGD),
   };
 }
@@ -1300,7 +1489,7 @@ export function exportPurchasesCsv(
     "Total RMB",
     "Total SGD",
     ...(includeCost
-      ? ["Cost RMB", "Total Cost RMB", "Total Cost SGD"]
+      ? ["Cost RMB", "GST SGD", "Total Cost RMB", "Total Cost SGD"]
       : []),
     "Status",
     "Action",
@@ -1308,7 +1497,7 @@ export function exportPurchasesCsv(
   ];
   const rows = items.map((item) => {
     const costs = includeCost
-      ? resolvePurchaseCostTotals(item, rate)
+      ? resolvePurchaseCostBreakdown(item, rate)
       : null;
     return [
       item.category,
@@ -1329,10 +1518,11 @@ export function exportPurchasesCsv(
         ? costs
           ? [
               String(item.unitCost),
+              String(costs.gstAmount),
               String(costs.totalCostRmb),
               String(costs.totalCostSgd),
             ]
-          : ["", "", ""]
+          : ["", "", "", ""]
         : []),
       item.purchaseStatus,
       item.action || "",

@@ -14,6 +14,8 @@ export type PrintPurchasesPdfInput = {
   category: PurchaseCategory;
   project: Project;
   items: PurchaseItem[];
+  includePrivateCost?: boolean;
+  rmbToSgdRate?: number;
   /** Return true to continue without failed images; false to abort. */
   onImageFailures?: (serials: number[]) => Promise<boolean>;
 };
@@ -25,7 +27,10 @@ export async function printPurchasesSchedulePdf(
     throw new Error("No items in this category to print.");
   }
 
-  const rows = mapPurchaseItemsToPdfRows(input.category, input.items);
+  const rows = mapPurchaseItemsToPdfRows(input.category, input.items, {
+    includePrivateCost: input.includePrivateCost,
+    rmbToSgdRate: input.rmbToSgdRate,
+  });
   const coverLoads = await loadAllCoverImages(input.items);
   const failedSerials = coverLoads
     .filter((r) => {

@@ -18,6 +18,7 @@ import {
   savePurchaseExpenseSummary,
   type PurchaseExpenseCustomLine,
 } from "@/lib/services/purchase-expense-summary";
+import { summarizeCategory } from "@/lib/services/purchases";
 import {
   PURCHASE_CATEGORY_LABELS,
   PURCHASE_PRODUCT_CATEGORIES,
@@ -42,19 +43,25 @@ export function PurchasesExpenseSummary({
   workspaceId,
   rate,
   categoryTotals,
+  categoryProcurement,
   totalsLoading,
   totalsError,
   actor,
   clientMode,
+  showPrivateCost,
 }: {
   projectId: string;
   workspaceId: string;
   rate: number;
   categoryTotals: Partial<Record<PurchaseCategory, number>> | null;
+  categoryProcurement: Partial<
+    Record<PurchaseCategory, ReturnType<typeof summarizeCategory>>
+  > | null;
   totalsLoading: boolean;
   totalsError: string;
   actor: { uid: string; displayName: string } | null;
   clientMode: boolean;
+  showPrivateCost: boolean;
 }) {
   const saveFeedback = useInlineSaveFeedback();
   const [quotationDraft, setQuotationDraft] = useState("");
@@ -112,6 +119,64 @@ export function PurchasesExpenseSummary({
         ? null
         : (categoryTotals[cat] ?? 0),
   }));
+
+  const procurementRows = useMemo(() => {
+    if (
+      !showPrivateCost ||
+      totalsLoading ||
+      totalsError ||
+      categoryProcurement == null
+    ) {
+      return [];
+    }
+    const rows: { key: string; label: string; amount: number }[] = [];
+    let grandBefore = 0;
+    let grandGst = 0;
+    let grandTotal = 0;
+    for (const cat of PURCHASE_PRODUCT_CATEGORIES) {
+      const s = categoryProcurement[cat];
+      if (!s) continue;
+      rows.push({
+        key: `${cat}-before-gst`,
+        label: `${PURCHASE_CATEGORY_LABELS[cat]} — Cost (before GST)`,
+        amount: s.totalCostSgdBeforeGst,
+      });
+      rows.push({
+        key: `${cat}-gst`,
+        label: `${PURCHASE_CATEGORY_LABELS[cat]} — GST`,
+        amount: s.totalGst,
+      });
+      rows.push({
+        key: `${cat}-incl-gst`,
+        label: `${PURCHASE_CATEGORY_LABELS[cat]} — Total cost incl. GST`,
+        amount: s.totalCostSGD,
+      });
+      grandBefore += s.totalCostSgdBeforeGst;
+      grandGst += s.totalGst;
+      grandTotal += s.totalCostSGD;
+    }
+    rows.push({
+      key: "grand-before-gst",
+      label: "All categories — Cost (before GST)",
+      amount: roundMoney(grandBefore),
+    });
+    rows.push({
+      key: "grand-gst",
+      label: "All categories — GST",
+      amount: roundMoney(grandGst),
+    });
+    rows.push({
+      key: "grand-incl-gst",
+      label: "All categories — Total cost incl. GST",
+      amount: roundMoney(grandTotal),
+    });
+    return rows;
+  }, [
+    categoryProcurement,
+    showPrivateCost,
+    totalsError,
+    totalsLoading,
+  ]);
 
   const quotationValue = parseOptionalMoney(quotationDraft);
   const customTotal = useMemo(
@@ -234,14 +299,20 @@ export function PurchasesExpenseSummary({
                   </td>
                 </tr>
               ))}
+              {procurementRows.map((row) => (
+                <tr key={row.key} className="site-purchase-expense-procurement">
+                  <td>{row.label}</td>
+                  <td>{formatSgd(row.amount)}</td>
+                </tr>
+              ))}
               <tr>
                 <td>Quotation &amp; VO</td>
                 <td>
                   <SiteInput
                     className="site-purchase-inline site-purchase-price"
-                    type="number"
-                    min={0}
-                    step="0.01"
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
                     value={quotationDraft}
                     onChange={(e) => setQuotationDraft(e.target.value)}
                     placeholder="0.00"
@@ -277,9 +348,9 @@ export function PurchasesExpenseSummary({
                     >
                       <SiteInput
                         className="site-purchase-inline site-purchase-price"
-                        type="number"
-                        min={0}
-                        step="0.01"
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
                         value={
                           line.amountSgd ? String(line.amountSgd) : ""
                         }
