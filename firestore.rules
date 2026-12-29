@@ -599,7 +599,8 @@ service cloud.firestore {
             );
 
           allow delete: if canManageProject(companyId, projectId)
-            || colleagueAllows(companyId, projectId, 'editPurchases');
+            || colleagueAllows(companyId, projectId, 'editPurchases')
+            || isAssignedClient(companyId, projectId);
 
           // Private unit/total cost — creator (OWNER) or ACTIVE EDITOR
           // (editPurchases) only. Never VIEWER / UPDATE_PROGRESS / CLIENT,

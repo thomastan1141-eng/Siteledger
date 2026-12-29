@@ -996,17 +996,14 @@ export async function deletePurchase(
   actor: PurchaseActor,
   workspaceId?: string,
 ) {
-  if (actor.isClient) {
-    throw new Error("Clients cannot delete purchase items.");
+  if (!canEditPurchase(actor)) {
+    throw new Error("You do not have permission to delete purchase items.");
   }
   const ws = purchaseWorkspace(workspaceId);
   const existing = (await listPurchases(projectId, { workspaceId: ws })).find(
     (p) => p.id === purchaseId,
   );
   if (!existing) return;
-  if (!canManagePurchase(actor, existing)) {
-    throw new Error("You do not have permission to delete this item.");
-  }
 
   if (!AUTH_BYPASS) {
     await Promise.all(

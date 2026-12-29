@@ -343,16 +343,16 @@ describe("publishMediaToClient gate — never a bare uploadMedia/addJournal gran
   });
 });
 
-describe("Purchases — Client read-all, write-none, no private cost", () => {
-  it("Client cannot create either OWNER or STUDIO Purchases", async () => {
+describe("Purchases — Client read-all, edit/delete on assigned Project, no private cost", () => {
+  it("assigned Client may create OWNER or STUDIO Purchases", async () => {
     const db = testEnv.authenticatedContext(CLIENT_UID).firestore();
-    await assertFails(
+    await assertSucceeds(
       setDoc(
         doc(db, `companies/${COMPANY_ID}/projects/${PROJECT_NO_PUBLISH}/purchases/owner-item`),
         { purchaseResponsibility: "OWNER", projectId: PROJECT_NO_PUBLISH },
       ),
     );
-    await assertFails(
+    await assertSucceeds(
       setDoc(
         doc(db, `companies/${COMPANY_ID}/projects/${PROJECT_NO_PUBLISH}/purchases/studio-item`),
         { purchaseResponsibility: "STUDIO", projectId: PROJECT_NO_PUBLISH },
@@ -360,7 +360,7 @@ describe("Purchases — Client read-all, write-none, no private cost", () => {
     );
   });
 
-  it("Client reads OWNER and STUDIO Purchases but cannot update or delete", async () => {
+  it("Client reads OWNER and STUDIO Purchases; may update/delete; unassigned Client cannot delete", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const base = `companies/${COMPANY_ID}/projects/${PROJECT_NO_PUBLISH}/purchases`;
       await setDoc(doc(ctx.firestore(), `${base}/owner`), {
@@ -378,16 +378,18 @@ describe("Purchases — Client read-all, write-none, no private cost", () => {
     const base = `companies/${COMPANY_ID}/projects/${PROJECT_NO_PUBLISH}/purchases`;
     await assertSucceeds(getDoc(doc(db, `${base}/owner`)));
     await assertSucceeds(getDoc(doc(db, `${base}/studio`)));
-    await assertFails(
+    await assertSucceeds(
       updateDoc(doc(db, `${base}/owner`), {
         photos: [{ id: "photo-1" }],
         updatedBy: CLIENT_UID,
       }),
     );
-    await assertFails(
+    await assertSucceeds(
       updateDoc(doc(db, `${base}/owner`), { quantity: 99 }),
     );
-    await assertFails(deleteDoc(doc(db, `${base}/owner`)));
+    await assertSucceeds(deleteDoc(doc(db, `${base}/owner`)));
+    const otherDb = testEnv.authenticatedContext(OTHER_CLIENT_UID).firestore();
+    await assertFails(deleteDoc(doc(otherDb, `${base}/studio`)));
   });
 
   it("VIEW_ONLY/UPDATE_PROGRESS colleagues without editPurchases cannot create any Purchase", async () => {

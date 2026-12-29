@@ -72,6 +72,7 @@ describe("canViewPrivatePurchaseCost", () => {
   it("allows creator/EDITOR (canManageAll)", () => {
     const actor: PurchaseActor = {
       uid: "owner",
+      displayName: "Project Owner",
       canManageAll: true,
       isClient: false,
     };
@@ -81,6 +82,7 @@ describe("canViewPrivatePurchaseCost", () => {
   it("denies VIEWER / UPDATE_PROGRESS colleagues", () => {
     const actor: PurchaseActor = {
       uid: "viewer",
+      displayName: "View Only",
       canManageAll: false,
       isClient: false,
     };
@@ -90,6 +92,7 @@ describe("canViewPrivatePurchaseCost", () => {
   it("denies CLIENT", () => {
     const actor: PurchaseActor = {
       uid: "client",
+      displayName: "Client User",
       canManageAll: false,
       isClient: true,
     };

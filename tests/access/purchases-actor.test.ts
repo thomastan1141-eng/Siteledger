@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  canEditPurchase,
   canManagePurchase,
   canManagePurchasePhotos,
   canViewPurchase,
@@ -26,28 +27,49 @@ const STUDIO_ITEM: Pick<PurchaseItem, "purchaseResponsibility"> = {
 
 describe("canManagePurchase — PurchaseActor matrix", () => {
   it("creator/EDITOR (canManageAll) can manage any item", () => {
-    const actor: PurchaseActor = { uid: "u1", canManageAll: true, isClient: false };
+    const actor: PurchaseActor = {
+      uid: "u1",
+      displayName: "Creator",
+      canManageAll: true,
+      isClient: false,
+    };
     expect(canManagePurchase(actor, OWNER_ITEM)).toBe(true);
     expect(canManagePurchase(actor, STUDIO_ITEM)).toBe(true);
     expect(canManagePurchasePhotos(actor, OWNER_ITEM)).toBe(true);
   });
 
-  it("a Client cannot manage Purchase details or photos, including OWNER items", () => {
-    const actor: PurchaseActor = { uid: "u2", canManageAll: false, isClient: true };
+  it("a Client cannot duplicate/private-cost manage but may edit photos and delete via canEditPurchase", () => {
+    const actor: PurchaseActor = {
+      uid: "u2",
+      displayName: "Client User",
+      canManageAll: false,
+      isClient: true,
+    };
     expect(canManagePurchase(actor, OWNER_ITEM)).toBe(false);
     expect(canManagePurchase(actor, STUDIO_ITEM)).toBe(false);
-    expect(canManagePurchasePhotos(actor, OWNER_ITEM)).toBe(false);
-    expect(canManagePurchasePhotos(actor, STUDIO_ITEM)).toBe(false);
+    expect(canEditPurchase(actor)).toBe(true);
+    expect(canManagePurchasePhotos(actor, OWNER_ITEM)).toBe(true);
+    expect(canManagePurchasePhotos(actor, STUDIO_ITEM)).toBe(true);
   });
 
   it("a Client may view all Purchases (Cost is gated separately)", () => {
-    const actor: PurchaseActor = { uid: "u2", canManageAll: false, isClient: true };
+    const actor: PurchaseActor = {
+      uid: "u2",
+      displayName: "Client User",
+      canManageAll: false,
+      isClient: true,
+    };
     expect(canViewPurchase(actor, OWNER_ITEM)).toBe(true);
     expect(canViewPurchase(actor, STUDIO_ITEM)).toBe(true);
   });
 
   it("a VIEW_ONLY/UPDATE_PROGRESS colleague (neither canManageAll nor isClient) can manage nothing", () => {
-    const actor: PurchaseActor = { uid: "u3", canManageAll: false, isClient: false };
+    const actor: PurchaseActor = {
+      uid: "u3",
+      displayName: "Viewer",
+      canManageAll: false,
+      isClient: false,
+    };
     expect(canManagePurchase(actor, OWNER_ITEM)).toBe(false);
     expect(canManagePurchase(actor, STUDIO_ITEM)).toBe(false);
     expect(canViewPurchase(actor, STUDIO_ITEM)).toBe(true);
@@ -61,7 +83,12 @@ describe("canManagePurchase — PurchaseActor matrix", () => {
 });
 
 describe("Purchases service — no defaultWorkspaceId fallback", () => {
-  const actor: PurchaseActor = { uid: "u1", canManageAll: true, isClient: false };
+  const actor: PurchaseActor = {
+    uid: "u1",
+    displayName: "Creator",
+    canManageAll: true,
+    isClient: false,
+  };
 
   it("createPurchase throws instead of guessing a workspace when none is passed", async () => {
     await expect(
@@ -111,43 +138,25 @@ describe("Purchases service — no defaultWorkspaceId fallback", () => {
 describe("Purchases service — Client write paths", () => {
   const clientActor: PurchaseActor = {
     uid: "client-1",
+    displayName: "Client User",
     canManageAll: false,
     isClient: true,
   };
 
-  it("rejects Client creation before any Firestore write", async () => {
-    await expect(
-      createPurchase(
-        "proj-1",
-        {
-          category: "LIGHTING",
-          itemName: "Owner item",
-          description: "",
-          locations: [],
-          purchaseResponsibility: "OWNER",
-          currency: "RMB",
-          quantity: 1,
-          unitPriceRMB: 10,
-          unitPriceSGD: 0,
-          purchaseStatus: "TO_CONFIRM",
-        },
-        clientActor,
-        5,
-        "ws-1",
-      ),
-    ).rejects.toThrow(/cannot create/i);
-  });
-
-  it("rejects Client delete before any Firestore write", async () => {
-    await expect(
-      deletePurchase("proj-1", "item-1", clientActor, "ws-1"),
-    ).rejects.toThrow(/cannot delete/i);
+  it("allows Client at permission gate for create and delete (Firestore enforces writes)", () => {
+    expect(canEditPurchase(clientActor)).toBe(true);
+    expect(canManagePurchase(clientActor, OWNER_ITEM)).toBe(false);
   });
 });
 
 describe("recalculatePurchaseTotals — exchange rate is a manage-only action", () => {
   it("rejects a non-managing actor even if it happens to be a Client", async () => {
-    const clientActor: PurchaseActor = { uid: "u2", canManageAll: false, isClient: true };
+    const clientActor: PurchaseActor = {
+      uid: "u2",
+      displayName: "Client User",
+      canManageAll: false,
+      isClient: true,
+    };
     await expect(
       recalculatePurchaseTotals("proj-1", 5, clientActor, "ws-1"),
     ).rejects.toThrow(/studio/i);

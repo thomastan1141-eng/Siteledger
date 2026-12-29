@@ -4005,6 +4005,20 @@ a.site-chip {
   background: var(--site-surface-soft);
 }
 
+.site-purchase-menu button.site-purchase-menu-delete {
+  color: var(--site-danger);
+}
+
+.site-purchase-menu button.site-purchase-menu-delete:hover:not(:disabled) {
+  background: var(--site-danger-soft);
+  color: var(--site-danger);
+}
+
+.site-purchase-menu button.site-purchase-menu-delete:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .site-purchase-group-head {
   display: flex;
   justify-content: space-between;

@@ -335,6 +335,9 @@ export function PurchasesPanel({
   const [gallery, setGallery] = useState<PurchaseItem | null>(null);
   const [error, setError] = useState("");
   const [printPdfBusy, setPrintPdfBusy] = useState(false);
+  const [deletingPurchaseId, setDeletingPurchaseId] = useState<string | null>(
+    null,
+  );
   const purchaseSaveFeedback = useInlineSaveFeedback();
   const [rateDraft, setRateDraft] = useState(
     String(project.purchaseSettings?.rmbToSgdRate ?? DEFAULT_RMB_TO_SGD_RATE),
@@ -683,6 +686,8 @@ export function PurchasesPanel({
 
   async function onPrintPdf() {
     if (printPdfBusy) return;
+    if (!activeProductCategory) return;
+    const printCategory = activeProductCategory;
     commitFocusedPurchaseField();
     window.setTimeout(async () => {
       if (!filtered.length) {
@@ -696,7 +701,7 @@ export function PurchasesPanel({
           "@/lib/purchases-print-pdf/print-purchases-schedule"
         );
         await printPurchasesSchedulePdf({
-          category,
+          category: printCategory,
           project,
           items: filtered,
         });
@@ -942,28 +947,44 @@ export function PurchasesPanel({
                           await reload(activeProductCategory, true);
                         }}
                         onDelete={async () => {
-                          if (!purchaseActor) return;
+                          if (!purchaseActor || deletingPurchaseId) return;
                           if (!confirm(`Delete “${item.itemName}”?`)) return;
-                          await deletePurchase(
-                            project.id,
-                            item.id,
-                            purchaseActor,
-                            purchaseWs,
-                          );
-                          if (profile?.uid && purchaseWs) {
-                            const store = getPurchasesDraft(
-                              profile.uid,
+                          setDeletingPurchaseId(item.id);
+                          setError("");
+                          try {
+                            await deletePurchase(
                               project.id,
+                              item.id,
+                              purchaseActor,
                               purchaseWs,
-                              rate,
                             );
-                            for (const cat of PURCHASE_PRODUCT_CATEGORIES) {
-                              delete store.patchesByCategory[cat][item.id];
+                            if (profile?.uid && purchaseWs) {
+                              const store = getPurchasesDraft(
+                                profile.uid,
+                                project.id,
+                                purchaseWs,
+                                rate,
+                              );
+                              for (const cat of PURCHASE_PRODUCT_CATEGORIES) {
+                                delete store.patchesByCategory[cat][item.id];
+                              }
+                              updateDraft(() => structuredClone(store));
                             }
-                            updateDraft(() => structuredClone(store));
+                            await reload(activeProductCategory, true);
+                            void refreshCategoryTotals();
+                            purchaseSaveFeedback.reportSuccess();
+                          } catch (err) {
+                            const message =
+                              err instanceof Error
+                                ? err.message
+                                : "Could not delete this item.";
+                            setError(message);
+                            purchaseSaveFeedback.reportError();
+                          } finally {
+                            setDeletingPurchaseId(null);
                           }
-                          await reload(activeProductCategory, true);
                         }}
+                        deleteBusy={deletingPurchaseId === item.id}
                       />
                     ))}
                   </tbody>
@@ -1543,6 +1564,7 @@ function PurchaseRow({
   onPatch,
   onDuplicate,
   onDelete,
+  deleteBusy = false,
 }: {
   item: PurchaseItem;
   showLightingSpecs: boolean;
@@ -1556,7 +1578,8 @@ function PurchaseRow({
   onEdit: () => void;
   onPatch: (patch: Partial<PurchaseInput>) => void | Promise<void>;
   onDuplicate: () => void;
-  onDelete: () => void;
+  onDelete: () => void | Promise<void>;
+  deleteBusy?: boolean;
 }) {
   const editable = canEdit;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1796,6 +1819,16 @@ function PurchaseRow({
                 <Pencil size={13} /> Edit
               </button>
             ) : null}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMenuOpen(false);
+                onGallery();
+              }}
+            >
+              View photos
+            </button>
             {canManageAll ? (
               <button
                 type="button"
@@ -1808,9 +1841,11 @@ function PurchaseRow({
                 <Copy size={13} /> Duplicate
               </button>
             ) : null}
-            {canManageAll ? (
+            {canEdit ? (
               <button
                 type="button"
+                className="site-purchase-menu-delete"
+                disabled={deleteBusy}
                 onClick={(e) => {
                   e.stopPropagation();
                   setMenuOpen(false);
@@ -1820,16 +1855,6 @@ function PurchaseRow({
                 <Trash2 size={13} /> Delete
               </button>
             ) : null}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setMenuOpen(false);
-                onGallery();
-              }}
-            >
-              View photos
-            </button>
           </ActionMenu>
         ) : null}
       </td>
