@@ -181,57 +181,62 @@ export function ProjectScheduleSection({
       description="Stage timeline from commence to target handover, plus the monthly work calendar."
       action={
         <div className="site-schedule-header-actions">
-          <button
-            type="button"
-            className="site-month-cal-nav-btn site-month-cal-nav-btn--accent site-schedule-print-btn"
-            disabled={schedulePrintBusy || !summary.ordered.length}
-            onClick={() => void onPrintSchedulePdf()}
-          >
-            {schedulePrintBusy ? "Generating…" : "Print PDF"}
-          </button>
-          {canEditSchedule ? (
-            <SiteSaveButton
-              state={saveUiState}
-              feedback={saveFeedback}
-              onSave={onScheduleSave}
-            />
-          ) : null}
-          <div className="site-schedule-dates-inline">
-            <SiteField
-              label="Project commence date"
-              className="site-schedule-date-field"
+          <div className="site-schedule-header-row site-schedule-header-row--buttons">
+            <button
+              type="button"
+              className="site-month-cal-nav-btn site-month-cal-nav-btn--accent site-schedule-print-btn"
+              disabled={schedulePrintBusy || !summary.ordered.length}
+              onClick={() => void onPrintSchedulePdf()}
             >
-              <SiteInput
-                type="date"
-                value={project.startDate || ""}
-                disabled={!canEditSettings}
-                onChange={(e) => {
-                  if (!canEditSettings) return;
-                  syncDraftDates({
-                    startDate: e.target.value,
-                  });
-                }}
+              {schedulePrintBusy ? "Generating…" : "Print PDF"}
+            </button>
+            {canEditSchedule ? (
+              <SiteSaveButton
+                state={saveUiState}
+                feedback={saveFeedback}
+                onSave={onScheduleSave}
               />
-            </SiteField>
-            <SiteField
-              label="Target handover date"
-              className="site-schedule-date-field"
-            >
-              <SiteInput
-                type="date"
-                value={project.contractCompletionDate || ""}
-                disabled={!canEditSettings}
-                onChange={(e) => {
-                  if (!canEditSettings) return;
-                  const contractCompletionDate = e.target.value;
-                  syncDraftDates({
-                    contractCompletionDate,
-                    forecastCompletionDate:
-                      project.forecastCompletionDate || contractCompletionDate,
-                  });
-                }}
-              />
-            </SiteField>
+            ) : null}
+          </div>
+          <div className="site-schedule-header-row site-schedule-header-row--dates">
+            <div className="site-schedule-dates-inline">
+              <SiteField
+                label="Project commence date"
+                className="site-schedule-date-field"
+              >
+                <SiteInput
+                  type="date"
+                  value={project.startDate || ""}
+                  disabled={!canEditSettings}
+                  onChange={(e) => {
+                    if (!canEditSettings) return;
+                    syncDraftDates({
+                      startDate: e.target.value,
+                    });
+                  }}
+                />
+              </SiteField>
+              <SiteField
+                label="Target handover date"
+                className="site-schedule-date-field"
+              >
+                <SiteInput
+                  type="date"
+                  value={project.contractCompletionDate || ""}
+                  disabled={!canEditSettings}
+                  onChange={(e) => {
+                    if (!canEditSettings) return;
+                    const contractCompletionDate = e.target.value;
+                    syncDraftDates({
+                      contractCompletionDate,
+                      forecastCompletionDate:
+                        project.forecastCompletionDate ||
+                        contractCompletionDate,
+                    });
+                  }}
+                />
+              </SiteField>
+            </div>
           </div>
         </div>
       }

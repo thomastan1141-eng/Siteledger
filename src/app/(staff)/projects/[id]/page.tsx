@@ -399,7 +399,7 @@ export default function ProjectDetailsPage() {
   const clientHiddenTabs: ProjectTabKey[] = isClientMember ? ["settings"] : [];
 
   return (
-    <div>
+    <div className="sl-project-detail">
       <ProjectChrome
         project={project}
         activeTab={tab}

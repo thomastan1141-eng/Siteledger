@@ -61,6 +61,8 @@ type DragState = {
   weekCount: number;
   maxWeekIndex: number;
   moved: boolean;
+  captureEl: HTMLElement | null;
+  pointerId: number;
 };
 
 type Range = { start: number; end: number };
@@ -521,7 +523,6 @@ export function WeekTimeline({
       ".site-week-timeline-track",
     ) as HTMLElement | null;
     if (!track) return;
-    e.preventDefault();
     e.stopPropagation();
     const { start, end } = stageRange(origin, stage, weekCount);
     if (mode === "move") {
@@ -538,9 +539,10 @@ export function WeekTimeline({
       weekCount,
       maxWeekIndex,
       moved: false,
+      captureEl: e.currentTarget as HTMLElement,
+      pointerId: e.pointerId,
     };
     setRangeFor(stage.id, { start, end });
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
 
   function onBarPointerMove(e: ReactPointerEvent<Element>) {
@@ -551,8 +553,26 @@ export function WeekTimeline({
     ) as HTMLElement | null;
     if (!track) return;
 
-    const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
-    if (dist > 5) drag.moved = true;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    const dist = Math.hypot(dx, dy);
+    if (!drag.moved) {
+      if (dist <= 6) return;
+      if (Math.abs(dx) <= Math.abs(dy)) {
+        dragRef.current = null;
+        setRangeFor(drag.stageId, null);
+        return;
+      }
+      drag.moved = true;
+      if (drag.captureEl) {
+        try {
+          drag.captureEl.setPointerCapture(drag.pointerId);
+        } catch {
+          /* ignore */
+        }
+      }
+      e.preventDefault();
+    }
 
     const week = weekFromPointer(
       track,
@@ -594,7 +614,8 @@ export function WeekTimeline({
     if (!drag) return;
     dragRef.current = null;
     try {
-      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+      const el = drag.captureEl || (e.currentTarget as HTMLElement);
+      el.releasePointerCapture(drag.pointerId);
     } catch {
       /* ignore */
     }
@@ -630,25 +651,27 @@ export function WeekTimeline({
         </p>
       ) : null}
 
-      <div className="site-week-timeline-header">
-        <div className="site-week-timeline-name-spacer" aria-hidden />
-        {weekIndexes.map((weekIndex) => (
-          <div key={weekIndex} className="site-week-timeline-col-label">
-            <span>Week {weekIndex + 1}</span>
-            <span className="site-week-timeline-col-range">
-              {formatDate(
-                dateKeyFromWeekIndex(origin, weekIndex, weekCount),
-                "d MMM",
-              )}
-              {" – "}
-              {formatDate(
-                dateKeyFromWeekEnd(origin, weekIndex, weekCount),
-                "d MMM",
-              )}
-            </span>
+      <div className="site-week-timeline-h-scroll">
+        <div className="site-week-timeline-canvas">
+          <div className="site-week-timeline-header">
+            <div className="site-week-timeline-name-spacer" aria-hidden />
+            {weekIndexes.map((weekIndex) => (
+              <div key={weekIndex} className="site-week-timeline-col-label">
+                <span>Week {weekIndex + 1}</span>
+                <span className="site-week-timeline-col-range">
+                  {formatDate(
+                    dateKeyFromWeekIndex(origin, weekIndex, weekCount),
+                    "d MMM",
+                  )}
+                  {" – "}
+                  {formatDate(
+                    dateKeyFromWeekEnd(origin, weekIndex, weekCount),
+                    "d MMM",
+                  )}
+                </span>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
 
       {!localStages.length ? (
         <div className="site-empty" style={{ marginTop: 12 }}>
@@ -943,6 +966,8 @@ export function WeekTimeline({
           ) : null}
         </div>
       )}
+        </div>
+      </div>
 
       <ConfirmDialog
         open={Boolean(duplicateDialog)}

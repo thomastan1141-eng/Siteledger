@@ -1347,6 +1347,7 @@ export function MonthWorkCalendar({
         />
       ) : null}
 
+      <div className="site-month-calendar-h-scroll">
       <div
         ref={gridRef}
         className="site-month-grid site-month-grid--excel"
@@ -1468,6 +1469,7 @@ export function MonthWorkCalendar({
             </div>
           );
         })}
+      </div>
       </div>
 
       {initialLoading ? (

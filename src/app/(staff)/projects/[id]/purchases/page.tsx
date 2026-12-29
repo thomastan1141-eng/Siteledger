@@ -68,7 +68,7 @@ export default function ProjectPurchasesPage() {
     access?.isOwner || access?.effectivePermissions?.addJournal === true;
 
   return (
-    <div>
+    <div className="sl-project-detail">
       <ProjectChrome
         project={project}
         activeTab="purchases"
