@@ -2,6 +2,14 @@
 
 import Link from "next/link";
 import {
+  Images,
+  LayoutDashboard,
+  NotebookPen,
+  Settings,
+  ShoppingCart,
+  type LucideIcon,
+} from "lucide-react";
+import {
   SiteButton,
   SitePageHeader,
   SitePill,
@@ -25,13 +33,32 @@ export type ProjectTabKey =
   | "purchases"
   | "settings";
 
-const TABS: Array<{ key: ProjectTabKey; label: string }> = [
-  { key: "overview", label: "Overview" },
-  { key: "journal", label: "Journal" },
-  { key: "media", label: "Media" },
-  { key: "purchases", label: "Purchases" },
-  { key: "settings", label: "Settings" },
+const TABS: Array<{
+  key: ProjectTabKey;
+  label: string;
+  icon: LucideIcon;
+}> = [
+  { key: "overview", label: "Overview", icon: LayoutDashboard },
+  { key: "journal", label: "Journal", icon: NotebookPen },
+  { key: "media", label: "Media", icon: Images },
+  { key: "purchases", label: "Purchases", icon: ShoppingCart },
+  { key: "settings", label: "Settings", icon: Settings },
 ];
+
+function ProjectModuleTabContent({
+  icon: Icon,
+  label,
+}: {
+  icon: LucideIcon;
+  label: string;
+}) {
+  return (
+    <>
+      <Icon className="site-project-module-tab-icon" aria-hidden />
+      <span className="site-project-module-tab-label">{label}</span>
+    </>
+  );
+}
 
 export function projectTabHref(projectId: string, tab: ProjectTabKey) {
   if (tab === "purchases") return `/projects/${projectId}/purchases`;
@@ -81,7 +108,12 @@ export function ProjectChrome({
         <SitePill>Contract {formatDate(project.contractCompletionDate)}</SitePill>
       </div>
 
-      <div className="site-filter-rail">
+      <div className="site-filter-rail site-project-module-nav">
+        <div
+          className="site-project-nav-inner"
+          role="tablist"
+          aria-label="Project modules"
+        >
         {visibleTabs.map((tab) => {
           const active = activeTab === tab.key;
           const label = tabLabels?.[tab.key] || tab.label;
@@ -90,11 +122,13 @@ export function ProjectChrome({
               <button
                 key={tab.key}
                 type="button"
-                className="site-chip"
+                role="tab"
+                className="site-project-module-tab"
                 data-active={active}
+                aria-selected={active}
                 onClick={() => onTabChange(tab.key)}
               >
-                {label}
+                <ProjectModuleTabContent icon={tab.icon} label={label} />
               </button>
             );
           }
@@ -102,13 +136,16 @@ export function ProjectChrome({
             <Link
               key={tab.key}
               href={projectTabHref(project.id, tab.key)}
-              className="site-chip"
+              role="tab"
+              className="site-project-module-tab"
               data-active={active}
+              aria-current={active ? "page" : undefined}
             >
-              {label}
+              <ProjectModuleTabContent icon={tab.icon} label={label} />
             </Link>
           );
         })}
+        </div>
       </div>
     </>
   );

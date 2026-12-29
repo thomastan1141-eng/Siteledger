@@ -101,6 +101,10 @@ import {
   isPurchaseProductCategory,
   type PurchasesNavKey,
 } from "@/lib/types";
+import {
+  PURCHASES_NAV_TAB_ICONS,
+  PURCHASES_NAV_TAB_LABELS,
+} from "@/lib/purchases-nav-ui";
 
 const NAV_KEYS: PurchasesNavKey[] = [
   ...PURCHASE_PRODUCT_CATEGORIES,
@@ -715,72 +719,87 @@ export function PurchasesPanel({
     }, 0);
   }
 
+  const summaryRateGroup = (
+    <div className="site-purchase-rate-group">
+      <span className="site-purchase-rate-label">Rate:</span>
+      {canEditRate ? (
+        <input
+          className="site-purchase-rate-input"
+          type="number"
+          min={0}
+          step="0.01"
+          value={rateValue}
+          onChange={(e) => onRateInputChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              (e.target as HTMLInputElement).blur();
+            }
+          }}
+          aria-label="RMB to SGD rate"
+        />
+      ) : (
+        <strong className="site-purchase-rate-readonly">{rate}</strong>
+      )}
+    </div>
+  );
+
   return (
     <div
       className="site-purchases"
       data-full-table={expandTable ? "true" : "false"}
     >
-      <div className="site-purchase-rate-row">
-        <label>
-          RMB to SGD rate:
-          {canEditRate ? (
-            <input
-              className="site-purchase-rate-input"
-              type="number"
-              min={0}
-              step="0.01"
-              value={rateValue}
-              onChange={(e) => onRateInputChange(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  (e.target as HTMLInputElement).blur();
-                }
-              }}
-            />
-          ) : (
-            <strong style={{ marginLeft: 8 }}>{rate}</strong>
-          )}
-        </label>
-      </div>
-
-      <div className="site-purchase-tabs" role="tablist">
-        {NAV_KEYS.map((key) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            className="site-chip"
-            data-active={category === key}
-            aria-selected={category === key}
-            onClick={() => {
-              setCategory(key);
-              if (isPurchaseProductCategory(key)) setLoading(true);
-            }}
-          >
-            {PURCHASES_NAV_LABELS[key]}
-          </button>
-        ))}
+      <div className="site-purchase-tabs">
+        <div
+          className="site-purchase-tabs-inner"
+          role="tablist"
+          aria-label="Purchases categories"
+        >
+          {NAV_KEYS.map((key) => {
+            const TabIcon = PURCHASES_NAV_TAB_ICONS[key];
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                className="site-purchase-sub-tab"
+                data-active={category === key}
+                aria-selected={category === key}
+                onClick={() => {
+                  setCategory(key);
+                  if (isPurchaseProductCategory(key)) setLoading(true);
+                }}
+              >
+                <TabIcon className="site-purchase-sub-tab-icon" aria-hidden />
+                <span>{PURCHASES_NAV_TAB_LABELS[key]}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {activeProductCategory ? (
         <div className="site-purchase-summary-simple">
-          <strong>{PURCHASE_CATEGORY_LABELS[activeProductCategory]}</strong>
-          <span>{summary.count} items</span>
-          <span>Total RMB {formatRmb(summary.totalRMB)}</span>
-          <span>Total SGD {formatSgd(summary.totalSGD)}</span>
-          {showPrivateCost ? (
-            <>
-              <span>Total Cost RMB {formatRmb(summary.totalCostRMB)}</span>
-              <span>Total Cost SGD {formatSgd(summary.totalCostSGD)}</span>
-            </>
-          ) : null}
-          <span>Rate {effectiveRate}</span>
+          <div className="site-purchase-summary-main">
+            <strong>{PURCHASE_CATEGORY_LABELS[activeProductCategory]}</strong>
+            <span>{summary.count} items</span>
+            <span>Total RMB {formatRmb(summary.totalRMB)}</span>
+            <span>Total SGD {formatSgd(summary.totalSGD)}</span>
+            {showPrivateCost ? (
+              <>
+                <span>Total Cost RMB {formatRmb(summary.totalCostRMB)}</span>
+                <span>Total Cost SGD {formatSgd(summary.totalCostSGD)}</span>
+              </>
+            ) : null}
+          </div>
+          {summaryRateGroup}
         </div>
       ) : (
         <div className="site-purchase-summary-simple">
-          <strong>{PURCHASES_NAV_LABELS.EXPENSE_SUMMARY}</strong>
-          <span>Rate {effectiveRate}</span>
+          <div className="site-purchase-summary-main">
+            <strong>{PURCHASES_NAV_LABELS.EXPENSE_SUMMARY}</strong>
+          </div>
+          {summaryRateGroup}
         </div>
       )}
 
