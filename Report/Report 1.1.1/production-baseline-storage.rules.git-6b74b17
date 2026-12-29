@@ -1,0 +1,344 @@
+﻿rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function accountPath() {
+      return /databases/(default)/documents/users/$(request.auth.uid);
+    }
+
+    function accountIsActive() {
+      return !firestore.exists(accountPath())
+        || (
+          firestore.get(accountPath()).data.get('active', true) == true
+          && firestore.get(accountPath()).data.get('deleted', false) != true
+        );
+    }
+
+    // Cross-service reads into Firestore — mirrors firestore.rules access
+    // logic exactly: creator OR ACTIVE membership only. Company admin and
+    // workspace owner grant no Project authority here.
+    function projectExists(companyId, projectId) {
+      return firestore.exists(/databases/(default)/documents/companies/$(companyId)/projects/$(projectId));
+    }
+
+    function projectData(companyId, projectId) {
+      return firestore.get(/databases/(default)/documents/companies/$(companyId)/projects/$(projectId)).data;
+    }
+
+    function projectNotTrashed(companyId, projectId) {
+      return projectExists(companyId, projectId)
+        && (
+          !('status' in projectData(companyId, projectId))
+          || !(projectData(companyId, projectId).status in ['trashed', 'purging'])
+        );
+    }
+
+    function isProjectCreator(companyId, projectId) {
+      return signedIn()
+        && accountIsActive()
+        && projectExists(companyId, projectId)
+        && projectData(companyId, projectId).get('createdBy', '') == request.auth.uid;
+    }
+
+    function memberExists(companyId, projectId) {
+      return firestore.exists(/databases/(default)/documents/companies/$(companyId)/projects/$(projectId)/members/$(request.auth.uid));
+    }
+
+    function memberData(companyId, projectId) {
+      return firestore.get(/databases/(default)/documents/companies/$(companyId)/projects/$(projectId)/members/$(request.auth.uid)).data;
+    }
+
+    function isActiveMember(companyId, projectId) {
+      return signedIn()
+        && accountIsActive()
+        && memberExists(companyId, projectId)
+        && memberData(companyId, projectId).get('status', '') == 'ACTIVE';
+    }
+
+    // Mirror firestore.rules: arrays are discovery indexes; ACTIVE member
+    // docs are authoritative. Both must agree.
+    function projectStaffIds(companyId, projectId) {
+      return projectData(companyId, projectId).get('staffIds', []);
+    }
+
+    function projectClientUserIds(companyId, projectId) {
+      return projectData(companyId, projectId).get('clientUserIds', []);
+    }
+
+    // Client is a Project-specific member type — never companies/{id}/users.role.
+    function isClientOnProject(companyId, projectId) {
+      return isActiveMember(companyId, projectId)
+        && request.auth.uid in projectClientUserIds(companyId, projectId)
+        && memberData(companyId, projectId).get('memberType', '') == 'CLIENT';
+    }
+
+    function isColleagueOnProject(companyId, projectId) {
+      return isActiveMember(companyId, projectId)
+        && request.auth.uid in projectStaffIds(companyId, projectId)
+        && memberData(companyId, projectId).get('memberType', '') != 'CLIENT';
+    }
+
+    function memberPreset(companyId, projectId) {
+      return memberData(companyId, projectId).get('permissionPreset', '');
+    }
+
+    function memberPermission(companyId, projectId, perm) {
+      return memberData(companyId, projectId)
+        .get('permissions', {})
+        .get(perm, false) == true;
+    }
+
+    function isOwnerMember(companyId, projectId) {
+      return memberPreset(companyId, projectId) == 'OWNER'
+        || memberData(companyId, projectId).get('memberType', '') == 'OWNER';
+    }
+
+    // Preset/permission-aware Media access — do not give every Colleague
+    // full Storage access. VIEW_ONLY never uploads or deletes; UPDATE_PROGRESS
+    // may upload but not bulk-delete (own/all Media delete is authoritative
+    // on the Firestore doc, not the raw Storage object); EDITOR gets full
+    // Media access but never manages Access or the Project itself.
+    function canColleagueViewMedia(companyId, projectId) {
+      return isColleagueOnProject(companyId, projectId)
+        && (
+          isOwnerMember(companyId, projectId)
+          || memberPermission(companyId, projectId, 'viewMedia')
+          || memberPreset(companyId, projectId) in ['VIEW_ONLY', 'UPDATE_PROGRESS', 'EDITOR']
+        );
+    }
+
+    function canColleagueUploadMedia(companyId, projectId) {
+      return isColleagueOnProject(companyId, projectId)
+        && (
+          isOwnerMember(companyId, projectId)
+          || memberPermission(companyId, projectId, 'uploadMedia')
+          || memberPreset(companyId, projectId) in ['UPDATE_PROGRESS', 'EDITOR']
+        );
+    }
+
+    function canColleagueDeleteMedia(companyId, projectId) {
+      return isColleagueOnProject(companyId, projectId)
+        && (
+          isOwnerMember(companyId, projectId)
+          || memberPermission(companyId, projectId, 'deleteAllMedia')
+          || memberPreset(companyId, projectId) == 'EDITOR'
+        );
+    }
+
+    function canColleagueEditAllMedia(companyId, projectId) {
+      return isColleagueOnProject(companyId, projectId)
+        && (
+          isOwnerMember(companyId, projectId)
+          || memberPermission(companyId, projectId, 'editAllMedia')
+          || memberPreset(companyId, projectId) == 'EDITOR'
+        );
+    }
+
+    function canColleagueEditOwnMedia(companyId, projectId) {
+      return isColleagueOnProject(companyId, projectId)
+        && (
+          memberPermission(companyId, projectId, 'editOwnMedia')
+          || memberPreset(companyId, projectId) in ['UPDATE_PROGRESS', 'EDITOR']
+        )
+        && resource.metadata.get('uploadedBy', '') == request.auth.uid;
+    }
+
+    function canColleagueDeleteOwnMedia(companyId, projectId) {
+      return isColleagueOnProject(companyId, projectId)
+        && (
+          memberPermission(companyId, projectId, 'deleteOwnMedia')
+          || memberPreset(companyId, projectId) in ['UPDATE_PROGRESS', 'EDITOR']
+        )
+        && resource.metadata.get('uploadedBy', '') == request.auth.uid;
+    }
+
+    function canPublishToClient(companyId, projectId) {
+      return isProjectCreator(companyId, projectId)
+        || (
+          isColleagueOnProject(companyId, projectId)
+          && projectData(companyId, projectId).get('allowStaffPublish', false) == true
+          && (
+            memberPermission(companyId, projectId, 'publishMediaToClient')
+            || memberPreset(companyId, projectId) == 'EDITOR'
+          )
+        );
+    }
+
+    function purchaseExists(companyId, projectId, purchaseId) {
+      return firestore.exists(/databases/(default)/documents/companies/$(companyId)/projects/$(projectId)/purchases/$(purchaseId));
+    }
+
+    function purchaseData(companyId, projectId, purchaseId) {
+      return firestore.get(/databases/(default)/documents/companies/$(companyId)/projects/$(projectId)/purchases/$(purchaseId)).data;
+    }
+
+    // Client may READ photos for any Purchase on their Project.
+    // Cost stays Firestore-private; photos are not. No Client write/delete.
+    function clientCanReadPurchasePhotos(companyId, projectId, purchaseId) {
+      return isClientOnProject(companyId, projectId)
+        && purchaseExists(companyId, projectId, purchaseId);
+    }
+
+    // Legacy Media objects uploaded before customMetadata.clientVisible:
+    // photos/handover paths were the client-facing folders; internal stays private.
+    function clientCanReadMediaObject(companyId, projectId, kind) {
+      return isClientOnProject(companyId, projectId)
+        && (
+          resource.metadata.get('clientVisible', '') == 'true'
+          || (
+            !('clientVisible' in resource.metadata)
+            && kind in ['photos', 'handover']
+          )
+        );
+    }
+
+    function mediaUploadMetadataValid(companyId, projectId) {
+      return request.resource.metadata.get('uploadedBy', '') == request.auth.uid
+        && request.resource.metadata.get('mediaId', '').size() > 0
+        && request.resource.metadata.get('projectId', '') == projectId
+        && request.resource.metadata.get('workspaceId', '') == companyId
+        && request.resource.metadata.keys().hasAll([
+          'mediaId', 'clientVisible', 'uploadedBy', 'projectId', 'workspaceId'
+        ]);
+    }
+
+    // Non-Media project assets (cover photo, 3D tour stills) follow the
+    // broader editProjectDetails grant — only Editor/Owner colleagues.
+    function canColleagueEditProjectAssets(companyId, projectId) {
+      return isColleagueOnProject(companyId, projectId)
+        && (
+          isOwnerMember(companyId, projectId)
+          || memberPermission(companyId, projectId, 'editProjectDetails')
+          || memberPreset(companyId, projectId) == 'EDITOR'
+        );
+    }
+
+    function canColleagueViewPurchases(companyId, projectId) {
+      return isColleagueOnProject(companyId, projectId)
+        && (
+          isOwnerMember(companyId, projectId)
+          || memberPermission(companyId, projectId, 'viewPurchases')
+          || memberPreset(companyId, projectId) in ['VIEW_ONLY', 'UPDATE_PROGRESS', 'EDITOR']
+        );
+    }
+
+    function canColleagueEditPurchases(companyId, projectId) {
+      return isColleagueOnProject(companyId, projectId)
+        && (
+          isOwnerMember(companyId, projectId)
+          || memberPermission(companyId, projectId, 'editPurchases')
+          || memberPreset(companyId, projectId) == 'EDITOR'
+        );
+    }
+
+    function isImageOrPdf() {
+      return request.resource.contentType.matches('image/.*')
+        || request.resource.contentType == 'application/pdf'
+        || request.resource.contentType.matches('video/.*');
+    }
+
+    // companies/{companyId}/projects/{projectId}/updates/{date}/{kind}/{fileName}
+    // kind: photos | videos | internal | handover | documents
+    match /companies/{companyId}/projects/{projectId}/updates/{date}/{kind}/{fileName} {
+      allow read: if projectNotTrashed(companyId, projectId)
+        && (
+          isProjectCreator(companyId, projectId)
+          || canColleagueViewMedia(companyId, projectId)
+          || clientCanReadMediaObject(companyId, projectId, kind)
+        );
+      allow create: if projectNotTrashed(companyId, projectId)
+        && (
+          isProjectCreator(companyId, projectId)
+          || canColleagueUploadMedia(companyId, projectId)
+        )
+        && mediaUploadMetadataValid(companyId, projectId)
+        && (
+          request.resource.metadata.get('clientVisible', '') != 'true'
+          || canPublishToClient(companyId, projectId)
+        )
+        && request.resource.size < 500 * 1024 * 1024
+        && isImageOrPdf();
+      allow update: if projectNotTrashed(companyId, projectId)
+        && (
+          isProjectCreator(companyId, projectId)
+          || canColleagueEditAllMedia(companyId, projectId)
+          || canColleagueEditOwnMedia(companyId, projectId)
+        )
+        && request.resource.metadata.get('uploadedBy', '')
+          == resource.metadata.get('uploadedBy', '')
+        && request.resource.metadata.get('mediaId', '')
+          == resource.metadata.get('mediaId', '')
+        && request.resource.metadata.get('projectId', '') == projectId
+        && request.resource.metadata.get('workspaceId', '') == companyId
+        && (
+          request.resource.metadata.get('clientVisible', '') != 'true'
+          || resource.metadata.get('clientVisible', '') == 'true'
+          || canPublishToClient(companyId, projectId)
+        )
+        && request.resource.size < 500 * 1024 * 1024
+        && isImageOrPdf();
+      allow delete: if isProjectCreator(companyId, projectId)
+        || canColleagueDeleteMedia(companyId, projectId)
+        || canColleagueDeleteOwnMedia(companyId, projectId);
+    }
+
+    // companies/{companyId}/projects/{projectId}/purchases/{purchaseId}/photos/{fileName}
+    match /companies/{companyId}/projects/{projectId}/purchases/{purchaseId}/photos/{fileName} {
+      allow read: if isProjectCreator(companyId, projectId)
+        || canColleagueViewPurchases(companyId, projectId)
+        || clientCanReadPurchasePhotos(companyId, projectId, purchaseId);
+      allow create, update: if (
+          isProjectCreator(companyId, projectId)
+          || canColleagueEditPurchases(companyId, projectId)
+        )
+        && request.resource.metadata.get('uploadedBy', '') == request.auth.uid
+        && request.resource.size < 20 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+      allow delete: if isProjectCreator(companyId, projectId)
+        || canColleagueEditPurchases(companyId, projectId);
+    }
+
+    // companies/{companyId}/projects/{projectId}/3d/{fileName}
+    match /companies/{companyId}/projects/{projectId}/3d/{fileName} {
+      allow read: if isProjectCreator(companyId, projectId)
+        || canColleagueEditProjectAssets(companyId, projectId)
+        || (
+          isClientOnProject(companyId, projectId)
+          && resource.metadata.get('published', 'true') == 'true'
+        );
+      allow write: if (
+          isProjectCreator(companyId, projectId)
+          || canColleagueEditProjectAssets(companyId, projectId)
+        )
+        && request.resource.size < 50 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // companies/{workspaceId}/projects/{projectId}/cover/{fileName} — primary root.
+    match /companies/{workspaceId}/projects/{projectId}/cover/{fileName} {
+      allow read: if isProjectCreator(workspaceId, projectId)
+        || canColleagueEditProjectAssets(workspaceId, projectId)
+        || isClientOnProject(workspaceId, projectId);
+      allow write: if (
+          isProjectCreator(workspaceId, projectId)
+          || canColleagueEditProjectAssets(workspaceId, projectId)
+        )
+        && request.resource.size < 20 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // workspaces/{workspaceId}/projects/{projectId}/cover/{fileName} — legacy
+    // dual-read root; no new writes expected, kept readable for old URLs.
+    match /workspaces/{workspaceId}/projects/{projectId}/cover/{fileName} {
+      allow read: if isProjectCreator(workspaceId, projectId)
+        || canColleagueEditProjectAssets(workspaceId, projectId)
+        || isClientOnProject(workspaceId, projectId);
+      allow write: if isProjectCreator(workspaceId, projectId)
+        && request.resource.size < 20 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+  }
+}

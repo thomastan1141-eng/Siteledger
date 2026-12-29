@@ -176,7 +176,7 @@ service firebase.storage {
     }
 
     // Client may READ photos for any Purchase on their Project.
-    // Cost stays Firestore-private; photos are not. No Client write/delete.
+    // Cost stays Firestore-private; Clients may upload, not delete.
     function clientCanReadPurchasePhotos(companyId, projectId, purchaseId) {
       return isClientOnProject(companyId, projectId)
         && purchaseExists(companyId, projectId, purchaseId);
@@ -299,8 +299,7 @@ service firebase.storage {
         && request.resource.size < 20 * 1024 * 1024
         && request.resource.contentType.matches('image/.*');
       allow delete: if isProjectCreator(companyId, projectId)
-        || canColleagueEditPurchases(companyId, projectId)
-        || isClientOnProject(companyId, projectId);
+        || canColleagueEditPurchases(companyId, projectId);
     }
 
     // companies/{companyId}/projects/{projectId}/3d/{fileName}
