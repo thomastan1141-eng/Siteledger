@@ -151,23 +151,6 @@ service cloud.firestore {
             == 'CLIENT';
     }
 
-    function clientPurchaseCreateOk(companyId, projectId) {
-      return request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.projectId == projectId
-        && request.resource.data.companyId == companyId;
-    }
-
-    function clientPurchaseIdentityProtected() {
-      return !request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny([
-          'createdBy',
-          'createdByName',
-          'createdAt',
-          'companyId',
-          'projectId',
-        ]);
-    }
-
     // Only the Project creator manages/reads everything on their Project.
     // Company admin and workspace owner grant no Project authority.
     function canManageProject(companyId, projectId) {
@@ -605,16 +588,14 @@ service cloud.firestore {
 
           allow create: if canManageProject(companyId, projectId)
             || colleagueAllows(companyId, projectId, 'editPurchases')
-            || (
-              isAssignedClient(companyId, projectId)
-              && clientPurchaseCreateOk(companyId, projectId)
-            );
+            || isAssignedClient(companyId, projectId);
 
           allow update: if canManageProject(companyId, projectId)
             || colleagueAllows(companyId, projectId, 'editPurchases')
             || (
               isAssignedClient(companyId, projectId)
-              && clientPurchaseIdentityProtected()
+              && !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['createdBy', 'createdByName', 'createdAt'])
             );
 
           allow delete: if canManageProject(companyId, projectId)

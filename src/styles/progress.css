@@ -3024,20 +3024,6 @@ a.site-chip {
   max-width: 100%;
 }
 
-.site-purchases input[type="number"],
-.site-purchase-expense-summary input[type="number"] {
-  -moz-appearance: textfield;
-  appearance: textfield;
-}
-
-.site-purchases input[type="number"]::-webkit-outer-spin-button,
-.site-purchases input[type="number"]::-webkit-inner-spin-button,
-.site-purchase-expense-summary input[type="number"]::-webkit-outer-spin-button,
-.site-purchase-expense-summary input[type="number"]::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
 .site-purchase-rate-row {
   display: flex;
   flex-wrap: wrap;

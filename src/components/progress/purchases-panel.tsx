@@ -72,7 +72,6 @@ import { SiteSaveButton } from "@/components/ui/site-save-button";
 import { useInlineSaveFeedback } from "@/components/ui/inline-save-feedback";
 import { usePersistedDraft } from "@/lib/hooks/use-persisted-draft";
 import { useBackdropPointerDismiss } from "@/lib/hooks/use-backdrop-pointer-dismiss";
-import { usePurchaseRowOpenGuard } from "@/lib/hooks/use-purchase-row-open-guard";
 import {
   emptyPurchasesDraft,
   flushPurchasesDraft,
@@ -246,8 +245,8 @@ function summarizeLocations(locations: string[]) {
   };
 }
 
-function purchaseAuditLabel(name?: string) {
-  const label = name?.trim();
+function purchaseAuditLabel(name?: string, uid?: string) {
+  const label = name?.trim() || uid?.trim();
   return label || "—";
 }
 
@@ -1575,14 +1574,14 @@ function PurchaseRow({
     ? resolvePurchaseCostTotals(item, rate)
     : null;
   const hasCost = costTotals != null;
-  const rowOpen = usePurchaseRowOpenGuard(isPurchaseRowInteractiveTarget);
 
   return (
     <tr
       className="site-purchase-row"
-      onPointerDownCapture={rowOpen.onPointerDownCapture}
-      onPointerCancelCapture={rowOpen.onPointerCancelCapture}
-      onClick={(e) => rowOpen.onRowClick(e, onGallery)}
+      onClick={(e) => {
+        if (isPurchaseRowInteractiveTarget(e.target)) return;
+        onGallery();
+      }}
     >
       <td>
         <div className="site-purchase-thumb" aria-hidden>
@@ -1732,9 +1731,11 @@ function PurchaseRow({
           </span>
         )}
       </td>
-      <td>{purchaseAuditLabel(item.createdByName)}</td>
+      <td>{purchaseAuditLabel(item.createdByName, item.createdBy)}</td>
       <td>
-        {item.updatedBy ? purchaseAuditLabel(item.updatedByName) : "—"}
+        {item.updatedBy
+          ? purchaseAuditLabel(item.updatedByName, item.updatedBy)
+          : "—"}
       </td>
       <td>
         {editable ? (
