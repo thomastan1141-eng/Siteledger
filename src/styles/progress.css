@@ -2131,6 +2131,8 @@ a.site-project-module-tab[data-active="true"] {
 /* —— Project schedule: dynamic week timeline —— */
 .site-week-timeline {
   --timeline-week-min: 56px;
+  /* Drag handle + 4 icon buttons + 200px stage select (see .site-week-timeline-select) */
+  --timeline-name-col: 300px;
   width: 100%;
   min-width: 0;
   max-width: 100%;
@@ -2151,9 +2153,13 @@ a.site-project-module-tab[data-active="true"] {
 .site-week-timeline-canvas {
   width: max(
     100%,
-    calc(212px + var(--timeline-weeks, 12) * var(--timeline-week-min, 56px))
+    calc(
+      var(--timeline-name-col, 300px) +
+        var(--timeline-weeks, 12) * var(--timeline-week-min, 56px)
+    )
   );
   min-width: 100%;
+  box-sizing: border-box;
 }
 
 .site-schedule-header-actions {
@@ -2243,7 +2249,7 @@ a.site-project-module-tab[data-active="true"] {
 
 .site-week-timeline-add-row {
   margin-top: 4px;
-  padding-left: 216px;
+  padding-left: var(--timeline-name-col, 300px);
 }
 
 @media (max-width: 700px) {
@@ -2254,13 +2260,23 @@ a.site-project-module-tab[data-active="true"] {
 
 .site-week-timeline-header {
   display: grid;
-  grid-template-columns: 208px repeat(
-    var(--timeline-weeks, 12),
-    minmax(var(--timeline-week-min, 56px), var(--timeline-week-min, 56px))
-  );
-  gap: 4px;
+  grid-template-columns: var(--timeline-name-col, 300px) minmax(0, 1fr);
+  gap: 6px;
+  align-items: stretch;
   width: 100%;
   margin-bottom: 6px;
+}
+
+.site-week-timeline-header-weeks {
+  display: grid;
+  grid-template-columns: repeat(
+    var(--timeline-weeks, 12),
+    minmax(var(--timeline-week-min, 56px), 1fr)
+  );
+  gap: 3px;
+  width: 100%;
+  min-width: calc(var(--timeline-weeks, 12) * var(--timeline-week-min, 56px));
+  box-sizing: border-box;
 }
 
 .site-week-timeline-name-spacer {
@@ -2300,10 +2316,7 @@ a.site-project-module-tab[data-active="true"] {
 
 .site-week-timeline-row {
   display: grid;
-  grid-template-columns: 208px minmax(
-    calc(var(--timeline-weeks, 12) * var(--timeline-week-min, 56px)),
-    1fr
-  );
+  grid-template-columns: var(--timeline-name-col, 300px) minmax(0, 1fr);
   gap: 6px;
   align-items: center;
   overflow: visible;
@@ -2323,7 +2336,9 @@ a.site-project-module-tab[data-active="true"] {
   font-size: 13px;
   font-weight: 600;
   color: var(--site-text);
-  min-width: 0;
+  min-width: var(--timeline-name-col, 300px);
+  max-width: var(--timeline-name-col, 300px);
+  box-sizing: border-box;
   position: sticky;
   left: 0;
   z-index: 3;
@@ -2391,8 +2406,10 @@ a.site-project-module-tab[data-active="true"] {
 }
 
 .site-week-timeline-select {
-  flex: 1;
-  min-width: 0;
+  flex: 0 0 200px;
+  width: 200px;
+  min-width: 200px;
+  max-width: 200px;
   border: 1px solid var(--site-border);
   border-radius: 7px;
   background: var(--site-surface);
@@ -2480,11 +2497,13 @@ a.site-project-module-tab[data-active="true"] {
   display: grid;
   grid-template-columns: repeat(
     var(--timeline-weeks, 12),
-    minmax(var(--timeline-week-min, 56px), var(--timeline-week-min, 56px))
+    minmax(var(--timeline-week-min, 56px), 1fr)
   );
   gap: 3px;
-  height: 24px;
+  width: 100%;
   min-width: calc(var(--timeline-weeks, 12) * var(--timeline-week-min, 56px));
+  height: 24px;
+  box-sizing: border-box;
   background: linear-gradient(
     to right,
     transparent 0,

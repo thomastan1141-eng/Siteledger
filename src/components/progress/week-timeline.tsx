@@ -655,22 +655,24 @@ export function WeekTimeline({
         <div className="site-week-timeline-canvas">
           <div className="site-week-timeline-header">
             <div className="site-week-timeline-name-spacer" aria-hidden />
-            {weekIndexes.map((weekIndex) => (
-              <div key={weekIndex} className="site-week-timeline-col-label">
-                <span>Week {weekIndex + 1}</span>
-                <span className="site-week-timeline-col-range">
-                  {formatDate(
-                    dateKeyFromWeekIndex(origin, weekIndex, weekCount),
-                    "d MMM",
-                  )}
-                  {" – "}
-                  {formatDate(
-                    dateKeyFromWeekEnd(origin, weekIndex, weekCount),
-                    "d MMM",
-                  )}
-                </span>
-              </div>
-            ))}
+            <div className="site-week-timeline-header-weeks">
+              {weekIndexes.map((weekIndex) => (
+                <div key={weekIndex} className="site-week-timeline-col-label">
+                  <span>Week {weekIndex + 1}</span>
+                  <span className="site-week-timeline-col-range">
+                    {formatDate(
+                      dateKeyFromWeekIndex(origin, weekIndex, weekCount),
+                      "d MMM",
+                    )}
+                    {" – "}
+                    {formatDate(
+                      dateKeyFromWeekEnd(origin, weekIndex, weekCount),
+                      "d MMM",
+                    )}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
 
       {!localStages.length ? (
