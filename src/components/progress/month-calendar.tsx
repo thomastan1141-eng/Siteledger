@@ -3,10 +3,12 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
   applyForeColorInEditor,
@@ -61,6 +63,49 @@ import {
   dateRangeForMonthKeys,
   mergeMissingMonthKeys,
 } from "@/lib/work-print-pdf/calendar-month-model";
+
+function placeCaretAtEnd(editor: HTMLElement) {
+  const range = document.createRange();
+  range.selectNodeContents(editor);
+  range.collapse(false);
+  const sel = window.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+}
+
+function setCaretFromPoint(editor: HTMLElement, x: number, y: number): boolean {
+  const doc = document;
+  if (typeof doc.caretRangeFromPoint === "function") {
+    const range = doc.caretRangeFromPoint(x, y);
+    if (range && editor.contains(range.startContainer)) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      return true;
+    }
+  }
+  const caretPositionFromPoint = (
+    doc as Document & {
+      caretPositionFromPoint?: (
+        px: number,
+        py: number,
+      ) => { offsetNode: Node; offset: number } | null;
+    }
+  ).caretPositionFromPoint;
+  if (typeof caretPositionFromPoint === "function") {
+    const pos = caretPositionFromPoint(x, y);
+    if (pos && editor.contains(pos.offsetNode)) {
+      const range = doc.createRange();
+      range.setStart(pos.offsetNode, pos.offset);
+      range.collapse(true);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      return true;
+    }
+  }
+  return false;
+}
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -178,6 +223,7 @@ export function MonthWorkCalendar({
   const fetchGenRef = useRef(0);
   const monthFetchGenRef = useRef<Record<string, number>>({});
   const editingKeyRef = useRef<string | null>(null);
+  const pendingEditCaretRef = useRef<{ x: number; y: number } | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const yearMonthRef = useRef({ year: initial.year, month: initial.month });
   const [saveError, setSaveError] = useState("");
@@ -370,6 +416,23 @@ export function MonthWorkCalendar({
 
   useEffect(() => {
     editingKeyRef.current = editingKey;
+  }, [editingKey]);
+
+  useLayoutEffect(() => {
+    if (!editingKey) return;
+    const editor = editorRefs.current[editingKey];
+    if (!editor) return;
+    if (document.activeElement !== editor) {
+      editor.focus({ preventScroll: true });
+    }
+    const pending = pendingEditCaretRef.current;
+    pendingEditCaretRef.current = null;
+    if (pending) {
+      if (!setCaretFromPoint(editor, pending.x, pending.y)) {
+        placeCaretAtEnd(editor);
+      }
+      saveCalendarEditorSelection(editor);
+    }
   }, [editingKey]);
 
   useEffect(() => {
@@ -580,6 +643,7 @@ export function MonthWorkCalendar({
       setCellMap(view);
       markDirty(key, draft);
     }
+    editingKeyRef.current = null;
     setEditingKey(null);
     clearSavedCalendarSelection();
   }
@@ -594,8 +658,9 @@ export function MonthWorkCalendar({
   }
 
   function isTextCaretInActiveEditor(): boolean {
-    if (!editingKey) return false;
-    const editor = editorRefs.current[editingKey];
+    const key = editingKeyRef.current ?? editingKey;
+    if (!key) return false;
+    const editor = editorRefs.current[key];
     const sel = window.getSelection();
     if (!editor || !sel?.rangeCount) return false;
     return editor.contains(sel.getRangeAt(0).commonAncestorContainer);
@@ -604,7 +669,8 @@ export function MonthWorkCalendar({
   function shouldClearCellsOnDelete(): boolean {
     const keys = keysForCellOps();
     if (keys.length > 1) return true;
-    if (keys.length === 1 && !(editingKey && isTextCaretInActiveEditor())) {
+    const editing = editingKeyRef.current ?? editingKey;
+    if (keys.length === 1 && !(editing && isTextCaretInActiveEditor())) {
       return true;
     }
     return false;
@@ -683,8 +749,8 @@ export function MonthWorkCalendar({
   function focusEditor(key: string) {
     const editor = editorRefs.current[key];
     if (editor) {
+      editingKeyRef.current = key;
       setEditingKey(key);
-      editor.focus();
     }
   }
 
@@ -697,6 +763,7 @@ export function MonthWorkCalendar({
     }
     if (save) commitActiveEditorToMemory();
     else {
+      editingKeyRef.current = null;
       setEditingKey(null);
       clearSavedCalendarSelection();
     }
@@ -738,9 +805,14 @@ export function MonthWorkCalendar({
     gridRef.current?.focus();
   }
 
-  function onCellDoubleClick(key: string, inMonth: boolean) {
+  function onCellDoubleClick(
+    key: string,
+    inMonth: boolean,
+    e: ReactMouseEvent<HTMLElement>,
+  ) {
     if (!inMonth || !editable) return;
     selectCells([key], key);
+    pendingEditCaretRef.current = { x: e.clientX, y: e.clientY };
     focusEditor(key);
   }
 
@@ -900,19 +972,21 @@ export function MonthWorkCalendar({
   }
 
   function onGridKeyDown(e: ReactKeyboardEvent) {
+    const editing = editingKeyRef.current ?? editingKey;
+
     if (e.key === "Delete") {
       handleDeleteKey(e);
       if (shouldClearCellsOnDelete()) return;
     }
 
-    if (editingKey) {
+    if (editing) {
       if (
         (e.ctrlKey || e.metaKey) &&
         ["c", "v", "x", "a"].includes(e.key.toLowerCase())
       ) {
         return;
       }
-      const editor = editorRefs.current[editingKey];
+      const editor = editorRefs.current[editing];
       if (!editor) return;
       if (e.key === "Enter" && e.altKey) {
         e.preventDefault();
@@ -928,7 +1002,7 @@ export function MonthWorkCalendar({
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         toggleBoldInEditor(editor);
-        onEditorInput(editingKey);
+        onEditorInput(editing);
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
@@ -987,6 +1061,7 @@ export function MonthWorkCalendar({
 
     if (
       activeKey &&
+      !editing &&
       !e.ctrlKey &&
       !e.metaKey &&
       !e.altKey &&
@@ -1402,7 +1477,7 @@ export function MonthWorkCalendar({
                 dragSelectRef.current = null;
               }}
               onClick={(e) => onCellClick(cell.key, cell.inMonth, e)}
-              onDoubleClick={() => onCellDoubleClick(cell.key, cell.inMonth)}
+              onDoubleClick={(e) => onCellDoubleClick(cell.key, cell.inMonth, e)}
             >
               <span className="site-month-day-num">{cell.day}</span>
               <div
@@ -1449,8 +1524,19 @@ export function MonthWorkCalendar({
                   saveCalendarEditorSelection(editorRefs.current[cell.key])
                 }
                 onKeyDown={(e) => {
+                  if (editingKeyRef.current !== cell.key) return;
                   if (e.key === "Delete") {
                     handleDeleteKey(e);
+                    return;
+                  }
+                  const gridShortcut =
+                    (e.key === "Enter" && !e.shiftKey) ||
+                    ((e.ctrlKey || e.metaKey) &&
+                      ["b", "z", "y", "c", "v", "x", "a"].includes(
+                        e.key.toLowerCase(),
+                      ));
+                  if (!gridShortcut) {
+                    e.stopPropagation();
                   }
                 }}
                 onPaste={(e) => {
