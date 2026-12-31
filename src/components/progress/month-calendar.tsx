@@ -781,7 +781,11 @@ export function MonthWorkCalendar({
       }
       return;
     }
-    if (editingKey && editingKey !== key) {
+    const editing = editingKeyRef.current ?? editingKey;
+    if (editing === key) {
+      return;
+    }
+    if (editing && editing !== key) {
       exitEditMode(true);
     }
     if (!editable) {
@@ -1456,6 +1460,14 @@ export function MonthWorkCalendar({
               onMouseDown={(e) => {
                 if (!cell.inMonth || !editable) return;
                 if (e.button !== 0) return;
+                const editing = editingKeyRef.current;
+                if (
+                  editing === cell.key &&
+                  (e.target as HTMLElement).closest?.(".site-month-day-editor")
+                ) {
+                  dragSelectRef.current = null;
+                  return;
+                }
                 dragSelectRef.current = { start: cell.key, active: true };
                 if (!e.shiftKey && !(e.ctrlKey || e.metaKey)) {
                   selectCells([cell.key], cell.key);
